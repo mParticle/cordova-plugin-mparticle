@@ -21,7 +21,7 @@
     "cordova-plugin-whitelist": "^1.3.4"
   },
   "devDependencies": {
-    "cordova-android": "^15.0.0",
+    "cordova-android": "^15.1.0",
     "cordova-ios": "^8.1.1",
     "@mparticle/cordova-sdk": "file:../plugin",
     "@mparticle/cordova-rokt-kit": "file:../Kits/Rokt",
