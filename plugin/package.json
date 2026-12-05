@@ -53,7 +53,13 @@
   "overrides": {
     "eslint@4.19.1": {
       ".": "$eslint",
-      "cross-spawn": "6.0.10"
+      "cross-spawn": "6.0.10",
+      "ajv": "6.15.0",
+      "tmp": "0.2.7"
+    },
+    "table@4.0.2": {
+      "ajv": "6.15.0",
+      "ajv-keywords": "3.5.2"
     }
   }
 }
