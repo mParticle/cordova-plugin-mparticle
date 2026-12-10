@@ -31,6 +31,8 @@ jobs:
   build-and-release:
     needs: setup-and-version
     runs-on: macos-latest
+    # A person on the release environment's reviewer list approves each npm publish.
+    environment: release
     permissions:
       contents: write
       id-token: write
