@@ -4,6 +4,7 @@ import android.util.Log;
 
 import com.mparticle.MPEvent;
 import com.mparticle.MParticle;
+import com.mparticle.WrapperSdk;
 import com.mparticle.commerce.CommerceEvent;
 import com.mparticle.commerce.Impression;
 import com.mparticle.commerce.Product;
@@ -38,8 +39,19 @@ public class MParticleCordovaPlugin extends CordovaPlugin {
 
     private final static String LOG_TAG = "MParticleCordovaPlugin";
 
+    // Rewritten by the release workflow; keep in step with plugin/package.json.
+    static final String WRAPPER_SDK_VERSION = "5.0.1";
+
     private RoktPluginDelegate roktDelegate;
     private boolean roktDelegateInitialized;
+
+    @Override
+    protected void pluginInitialize() {
+        MParticle instance = MParticle.getInstance();
+        if (instance != null) {
+            instance.setWrapperSdk(WrapperSdk.WrapperSdkCordova, WRAPPER_SDK_VERSION);
+        }
+    }
 
     public boolean execute(String action, final JSONArray args, final CallbackContext callbackContext) throws JSONException {
         if (action.equals("logEvent")) {

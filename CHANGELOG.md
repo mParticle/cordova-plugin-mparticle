@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Report this SDK's type and version to mParticle on Android, so kits receive them
+
 ## [5.0.1] - 2026-10-27
 
 ## [5.0.0] - 2026-10-27

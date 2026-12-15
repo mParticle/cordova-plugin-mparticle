@@ -96,6 +96,7 @@ jobs:
           NEW_VERSION: ${{ steps.bump-version.outputs.new_version }}
         run: |
           sed -i '' "s/_setWrapperSdk_internal:MPWrapperSdkCordova version:@\"[0-9.]*\"/_setWrapperSdk_internal:MPWrapperSdkCordova version:@\"${NEW_VERSION}\"/" plugin/src/ios/CDVMParticle.m
+          sed -i '' "s/WRAPPER_SDK_VERSION = \"[0-9.]*\"/WRAPPER_SDK_VERSION = \"${NEW_VERSION}\"/" plugin/src/android/src/main/java/com/mparticle/cordova/MParticleCordovaPlugin.java
 
       - name: Publish Plugin to npm (dry-run)
         working-directory: plugin
@@ -138,11 +139,12 @@ jobs:
           body: |
             Preparing for release ${{ steps.bump-version.outputs.new_version }}
 
-            There should be 10 files that have been updated:
+            There should be 11 files that have been updated:
             - plugin/package.json
             - plugin/package-lock.json
             - plugin/plugin.xml
             - plugin/src/ios/CDVMParticle.m
+            - plugin/src/android/src/main/java/com/mparticle/cordova/MParticleCordovaPlugin.java
             - Kits/Rokt/package.json
             - Kits/Rokt/plugin.xml
             - Kits/RoktPaymentExtension/package.json

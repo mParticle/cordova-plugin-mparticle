@@ -4,6 +4,7 @@ import android.provider.ContactsContract;
 
 import com.mparticle.MPEvent;
 import com.mparticle.MParticle;
+import com.mparticle.WrapperSdk;
 import com.mparticle.commerce.CommerceEvent;
 import com.mparticle.commerce.Product;
 import com.mparticle.identity.*;
@@ -16,6 +17,9 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -31,6 +35,36 @@ public class MParticleCordovaTests {
     public void setup() {
         MParticle.setInstance(Mockito.mock(MParticle.class));
         Mockito.when(MParticle.getInstance().getEnvironment()).thenReturn(MParticle.Environment.Production);
+    }
+
+    @Test
+    public void pluginInitializeReportsTheCordovaWrapperVersion() {
+        new MParticleCordovaPlugin().pluginInitialize();
+
+        Mockito.verify(MParticle.getInstance())
+                .setWrapperSdk(WrapperSdk.WrapperSdkCordova, MParticleCordovaPlugin.WRAPPER_SDK_VERSION);
+        assertFalse(MParticleCordovaPlugin.WRAPPER_SDK_VERSION.isEmpty());
+    }
+
+    // A release bumps VERSION; this fails until the reported wrapper version is bumped with it.
+    @Test
+    public void wrapperSdkVersionMatchesThePackageVersion() throws Exception {
+        File dir = new File(System.getProperty("user.dir")).getAbsoluteFile();
+        while (dir != null && !(new File(dir, "VERSION").isFile() && new File(dir, "plugin/plugin.xml").isFile())) {
+            dir = dir.getParentFile();
+        }
+        assertNotNull("VERSION file not found above " + System.getProperty("user.dir"), dir);
+        String version = new String(Files.readAllBytes(new File(dir, "VERSION").toPath()), StandardCharsets.UTF_8)
+                .split("\\R", 2)[0].trim();
+
+        assertEquals(version, MParticleCordovaPlugin.WRAPPER_SDK_VERSION);
+    }
+
+    @Test
+    public void pluginInitializeDoesNotCrashBeforeMParticleStarts() {
+        MParticle.setInstance(null);
+
+        new MParticleCordovaPlugin().pluginInitialize();
     }
 
     private static int IntFromEventType(MParticle.EventType eventType) {
