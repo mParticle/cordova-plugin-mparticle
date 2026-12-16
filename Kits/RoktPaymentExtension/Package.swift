@@ -11,8 +11,9 @@ let package = Package(
         .library(name: "@mparticle/cordova-rokt-payment-extension", targets: ["MParticleCordovaRoktPaymentExtension"]),
     ],
     dependencies: [
-        // RoktPaymentExtension stays on its own 2.x line, as RoktSDKPlus also requires.
-        .package(url: "https://github.com/ROKT/rokt-payment-extension-ios.git", "2.0.0"..<"3.0.0"),
+        // Released in lockstep with the Rokt iOS SDK (rokt-sdk-ios), at the same version, after 2.0.3; the public
+        // API is unchanged from 2.x. RoktSDKPlus requires the same range.
+        .package(url: "https://github.com/ROKT/rokt-payment-extension-ios.git", "5.7.0"..<"6.0.0"),
     ],
     targets: [
         .target(

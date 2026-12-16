@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- iOS requires `mparticle-apple-sdk` `9.9.0` up to `10.0.0` and `rokt-contracts-apple` `2.1.0` up to `3.0.0`, and `@mparticle/cordova-rokt-kit` requires `mp-apple-integration-rokt` `9.9.0` up to `10.0.0`, so apps pick up the latest fixes.
+- `@mparticle/cordova-rokt-payment-extension` requires `rokt-payment-extension-ios` `5.7.0` up to `6.0.0`. The payment extension is now released alongside the Rokt iOS SDK at the same version, and its API is unchanged from 2.x.
+- Android requires `com.mparticle:android-core` `6.2.0`, and `@mparticle/cordova-rokt-kit` adds `com.mparticle:android-rokt-kit` `6.2.0`. The core plugin still compiles against the Rokt kit only, so apps that don't use Rokt don't need it.
+
 ## [5.0.2] - 2026-12-16
 
 ### Fixed

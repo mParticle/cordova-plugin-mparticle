@@ -14,8 +14,8 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/apache/cordova-ios.git", branch: "master"),
         // Same URLs as the mParticle kits use, so SwiftPM unifies them into one package identity.
-        .package(url: "https://github.com/mParticle/mparticle-apple-sdk", "9.3.0"..<"10.0.0"),
-        .package(url: "https://github.com/ROKT/rokt-contracts-apple.git", "2.0.0"..<"3.0.0"),
+        .package(url: "https://github.com/mParticle/mparticle-apple-sdk", "9.9.0"..<"10.0.0"),
+        .package(url: "https://github.com/ROKT/rokt-contracts-apple.git", "2.1.0"..<"3.0.0"),
     ],
     targets: [
         .target(

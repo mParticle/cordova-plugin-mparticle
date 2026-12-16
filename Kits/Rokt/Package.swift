@@ -11,7 +11,7 @@ let package = Package(
         .library(name: "@mparticle/cordova-rokt-kit", targets: ["MParticleCordovaRoktKit"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/mparticle-integrations/mp-apple-integration-rokt", "9.3.0"..<"10.0.0"),
+        .package(url: "https://github.com/mparticle-integrations/mp-apple-integration-rokt", "9.9.0"..<"10.0.0"),
     ],
     targets: [
         .target(

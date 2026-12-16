@@ -11,10 +11,10 @@ This release targets the following native SDKs:
 
 | Platform | Dependency | Version |
 | --- | --- | --- |
-| iOS | [`mparticle-apple-sdk`](https://github.com/mParticle/mparticle-apple-sdk) Swift package | `9.3.0` up to, not including, `10.0.0` |
-| Android | `com.mparticle:android-core` | `6.0.0` ([release](https://github.com/mParticle/mparticle-android-sdk/releases/tag/6.0.0)) |
+| iOS | [`mparticle-apple-sdk`](https://github.com/mParticle/mparticle-apple-sdk) Swift package | `9.9.0` up to, not including, `10.0.0` |
+| Android | `com.mparticle:android-core` | `6.2.0` ([release](https://github.com/mParticle/mparticle-android-sdk/releases/tag/6.2.0)) |
 
-When using Rokt, also install `@mparticle/cordova-rokt-kit`, which adds the [`mp-apple-integration-rokt`](https://github.com/mparticle-integrations/mp-apple-integration-rokt) Swift package (`9.3.0` up to `10.0.0`) on iOS and `com.mparticle:android-rokt-kit:6.0.0` on Android. On Android, the core plugin compiles against the Rokt kit via `compileOnly` and guards Rokt APIs at runtime — apps without the kit build successfully, and Rokt method calls return an error until the kit is installed.
+When using Rokt, also install `@mparticle/cordova-rokt-kit`, which adds the [`mp-apple-integration-rokt`](https://github.com/mparticle-integrations/mp-apple-integration-rokt) Swift package (`9.9.0` up to `10.0.0`) on iOS and `com.mparticle:android-rokt-kit:6.2.0` on Android. On Android, the core plugin compiles against the Rokt kit via `compileOnly` and guards Rokt APIs at runtime — apps without the kit build successfully, and Rokt method calls return an error until the kit is installed.
 
 # Installation
 
@@ -375,7 +375,7 @@ The following event types are **iOS only** (not yet emitted by the Android Rokt 
 
 ### Shoppable Ads
 
-Shoppable Ads enable post-purchase upsell offers with instant checkout (Apple Pay, AfterPay/Clearpay, PayPal via Stripe). `selectShoppableAds` and `purchaseFinalized` are supported on **both iOS and Android** when using `@mparticle/cordova-rokt-kit` with native SDK 6.0.0 / 9.x.
+Shoppable Ads enable post-purchase upsell offers with instant checkout (Apple Pay, AfterPay/Clearpay, PayPal via Stripe). `selectShoppableAds` and `purchaseFinalized` are supported on **both iOS and Android** when using `@mparticle/cordova-rokt-kit` with native SDK 6.2.0 / 9.x (from 9.9.0).
 
 Payment extension registration for Apple Pay / AfterPay / PayPal remains **iOS-only** via `@mparticle/cordova-rokt-payment-extension`. Register the extension natively on Android if your integration requires it.
 
@@ -385,7 +385,7 @@ Payment extension registration for Apple Pay / AfterPay / PayPal remains **iOS-o
 <plugin name="@mparticle/cordova-rokt-payment-extension" spec="~> 5.0" />
 ```
 
-This adds the [`rokt-payment-extension-ios`](https://github.com/ROKT/rokt-payment-extension-ios) Swift package (`2.0.0` up to `3.0.0`) to your iOS app. There is no Cordova artefact for Android payment extension registration.
+This adds the [`rokt-payment-extension-ios`](https://github.com/ROKT/rokt-payment-extension-ios) Swift package (`5.7.0` up to `6.0.0`) to your iOS app. There is no Cordova artefact for Android payment extension registration.
 
 #### 2. Register the payment extension from your AppDelegate (iOS)
 
