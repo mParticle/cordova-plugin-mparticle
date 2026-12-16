@@ -1,6 +1,6 @@
 {
   "name": "@mparticle/cordova-rokt-kit",
-  "version": "5.0.2",
+  "version": "5.0.3",
   "description": "Adds support for Rokt to your Cordova project",
   "homepage": "https://www.mparticle.com",
   "repository": {

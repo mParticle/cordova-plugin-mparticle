@@ -1,6 +1,6 @@
 {
   "name": "@mparticle/cordova-sdk",
-  "version": "5.0.2",
+  "version": "5.0.3",
   "description": "Cordova plugin for mParticle",
   "homepage": "https://www.mparticle.com",
   "repository": {

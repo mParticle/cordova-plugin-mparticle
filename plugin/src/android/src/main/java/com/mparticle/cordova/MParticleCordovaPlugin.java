@@ -40,7 +40,7 @@ public class MParticleCordovaPlugin extends CordovaPlugin {
     private final static String LOG_TAG = "MParticleCordovaPlugin";
 
     // Rewritten by the release workflow; keep in step with plugin/package.json.
-    static final String WRAPPER_SDK_VERSION = "5.0.2";
+    static final String WRAPPER_SDK_VERSION = "5.0.3";
 
     private RoktPluginDelegate roktDelegate;
     private boolean roktDelegateInitialized;

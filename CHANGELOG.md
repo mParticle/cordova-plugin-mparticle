@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.0.3] - 2026-12-16
+
 ### Changed
 
 - iOS requires `mparticle-apple-sdk` `9.9.0` up to `10.0.0` and `rokt-contracts-apple` `2.1.0` up to `3.0.0`, and `@mparticle/cordova-rokt-kit` requires `mp-apple-integration-rokt` `9.9.0` up to `10.0.0`, so apps pick up the latest fixes.
@@ -117,7 +119,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Add GDPR and CCPA Consent ([#13](https://github.com/mParticle/cordova-plugin-mparticle/issues/13)) ([60368be](https://github.com/mParticle/cordova-plugin-mparticle/commit/60368be9d9ec8f471bc8d5a7b479ed0ce7d9f05e))
 
-[unreleased]: https://github.com/mParticle/cordova-plugin-mparticle/compare/5.0.2...HEAD
+[unreleased]: https://github.com/mParticle/cordova-plugin-mparticle/compare/5.0.3...HEAD
+[5.0.3]: https://github.com/mParticle/cordova-plugin-mparticle/compare/5.0.2...5.0.3
 [5.0.2]: https://github.com/mParticle/cordova-plugin-mparticle/compare/5.0.1...5.0.2
 [5.0.1]: https://github.com/mParticle/cordova-plugin-mparticle/compare/5.0.0...5.0.1
 [5.0.0]: https://github.com/mParticle/cordova-plugin-mparticle/compare/4.1.0...5.0.0

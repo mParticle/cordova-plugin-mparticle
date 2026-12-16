@@ -9,7 +9,7 @@
 @implementation CDVMParticle
 
 - (void)pluginInitialize {
-    [MParticle _setWrapperSdk_internal:MPWrapperSdkCordova version:@"5.0.2"];
+    [MParticle _setWrapperSdk_internal:MPWrapperSdkCordova version:@"5.0.3"];
 }
 
 - (void)logEvent:(CDVInvokedUrlCommand*)command {
