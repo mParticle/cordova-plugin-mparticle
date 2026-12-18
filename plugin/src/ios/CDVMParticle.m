@@ -81,21 +81,32 @@
         NSString *purpose = [command.arguments objectAtIndex:1];
         
         MPGDPRConsent *consent = [CDVMParticle MPGDPRConsent:serializedConsent];
-        MPConsentState *consentState = [[MParticle sharedInstance].identity.currentUser.consentState copy];
-        [consentState addGDPRConsentState:consent purpose:purpose];
-        
-        [MParticle sharedInstance].identity.currentUser.consentState = consentState;
+        @synchronized (self) {
+            MParticleUser *currentUser = [MParticle sharedInstance].identity.currentUser;
+            if (currentUser != nil) {
+                MPConsentState *consentState = currentUser.consentState ?: [[MPConsentState alloc] init];
+                [consentState addGDPRConsentState:consent purpose:purpose];
+                currentUser.consentState = consentState;
+            }
+        }
 
         CDVPluginResult* pluginResult = [CDVPluginResult resultWithStatus:CDVCommandStatus_OK];
         [self.commandDelegate sendPluginResult:pluginResult callbackId:command.callbackId];
     }];
 }
 
-- (void)removeGDPRConsentStateWithPurpose:(CDVInvokedUrlCommand*)command {
+- (void)removeGDPRConsentState:(CDVInvokedUrlCommand*)command {
     [self.commandDelegate runInBackground:^{
         NSString *purpose = [command.arguments objectAtIndex:0];
         
-        [[MParticle sharedInstance].identity.currentUser.consentState removeGDPRConsentStateWithPurpose:purpose];
+        @synchronized (self) {
+            MParticleUser *currentUser = [MParticle sharedInstance].identity.currentUser;
+            MPConsentState *consentState = currentUser.consentState;
+            if (consentState != nil) {
+                [consentState removeGDPRConsentStateWithPurpose:purpose];
+                currentUser.consentState = consentState;
+            }
+        }
         
         CDVPluginResult* pluginResult = [CDVPluginResult resultWithStatus:CDVCommandStatus_OK];
         [self.commandDelegate sendPluginResult:pluginResult callbackId:command.callbackId];
@@ -107,10 +118,14 @@
         NSMutableDictionary *serializedConsent = [command.arguments objectAtIndex:0];
         
         MPCCPAConsent *consent = [CDVMParticle MPCCPAConsent:serializedConsent];
-        MPConsentState *consentState = [[MParticle sharedInstance].identity.currentUser.consentState copy];
-        [consentState setCCPAConsentState:consent];
-        
-        [MParticle sharedInstance].identity.currentUser.consentState = consentState;
+        @synchronized (self) {
+            MParticleUser *currentUser = [MParticle sharedInstance].identity.currentUser;
+            if (currentUser != nil) {
+                MPConsentState *consentState = currentUser.consentState ?: [[MPConsentState alloc] init];
+                [consentState setCCPAConsentState:consent];
+                currentUser.consentState = consentState;
+            }
+        }
 
         CDVPluginResult* pluginResult = [CDVPluginResult resultWithStatus:CDVCommandStatus_OK];
         [self.commandDelegate sendPluginResult:pluginResult callbackId:command.callbackId];
@@ -119,7 +134,14 @@
 
 - (void)removeCCPAConsentState:(CDVInvokedUrlCommand*)command {
     [self.commandDelegate runInBackground:^{
-        [[MParticle sharedInstance].identity.currentUser.consentState removeCCPAConsentState];
+        @synchronized (self) {
+            MParticleUser *currentUser = [MParticle sharedInstance].identity.currentUser;
+            MPConsentState *consentState = currentUser.consentState;
+            if (consentState != nil) {
+                [consentState removeCCPAConsentState];
+                currentUser.consentState = consentState;
+            }
+        }
         
         CDVPluginResult* pluginResult = [CDVPluginResult resultWithStatus:CDVCommandStatus_OK];
         [self.commandDelegate sendPluginResult:pluginResult callbackId:command.callbackId];
@@ -690,7 +712,7 @@ typedef NS_ENUM(NSUInteger, MPCDVCommerceEventAction) {
 }
 
 + (MPPromotionContainer *)MPPromotionContainer:(NSMutableDictionary *)json {
-    MPPromotionAction promotionAction = (MPPromotionAction)[json[@"promotionActionType"] intValue];
+    MPPromotionAction promotionAction = [json[@"promotionActionType"] intValue] == 0 ? MPPromotionActionView : MPPromotionActionClick;
     MPPromotionContainer *promotionContainer = [[MPPromotionContainer alloc] initWithAction:promotionAction promotion:nil];
     NSArray *jsonPromotions = json[@"promotions"];
     [jsonPromotions enumerateObjectsUsingBlock:^(id  _Nonnull obj, NSUInteger idx, BOOL * _Nonnull stop) {

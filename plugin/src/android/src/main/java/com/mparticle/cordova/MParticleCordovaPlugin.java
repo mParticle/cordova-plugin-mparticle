@@ -56,6 +56,10 @@ public class MParticleCordovaPlugin extends CordovaPlugin {
     public boolean execute(String action, final JSONArray args, final CallbackContext callbackContext) throws JSONException {
         if (action.equals("logEvent")) {
             logEvent(args);
+        } else if (action.equals("logMPEvent")) {
+            logMPEvent(args);
+            callbackContext.sendPluginResult(new PluginResult(PluginResult.Status.OK));
+            return true;
         } else if (action.equals("logCommerceEvent")) {
             logCommerceEvent(args);
         } else if (action.equals("logScreenEvent")) {
@@ -179,7 +183,9 @@ public class MParticleCordovaPlugin extends CordovaPlugin {
         final JSONObject map = args.getJSONObject(0);
         if (map != null) {
             MPEvent event = ConvertMPEvent(map);
-            MParticle.getInstance().logEvent(event);
+            if (event != null) {
+                MParticle.getInstance().logEvent(event);
+            }
         }
     }
 
@@ -484,6 +490,15 @@ public class MParticleCordovaPlugin extends CordovaPlugin {
             }
             if (map.has("duration")) {
                 builder.duration(map.getDouble("duration"));
+            } else if (map.has("startTime") && map.has("endTime")) {
+                // A JS Date reaches the bridge as an ISO string; optDouble gives NaN for it, so the event is still
+                // logged, just without a duration.
+                double start = map.optDouble("startTime", Double.NaN);
+                double end = map.optDouble("endTime", Double.NaN);
+                if (!Double.isNaN(start) && !Double.isNaN(end)) {
+                    double length = end - start;
+                    builder.duration(length > 0 ? length : 0);
+                }
             }
             if (map.has("info")) {
                 Map<String, String> customInfo = ConvertStringMap(map.getJSONObject("info"));
@@ -503,7 +518,7 @@ public class MParticleCordovaPlugin extends CordovaPlugin {
 
             return  builder.build();
         }
-        Log.e(LOG_TAG, "Invalid event:" + map.toString());
+        Log.e(LOG_TAG, "Invalid event: missing required name or type");
         return null;
     }
 
@@ -543,7 +558,7 @@ public class MParticleCordovaPlugin extends CordovaPlugin {
             Promotion promotion = ConvertPromotion(promotionMap);
             builder = new CommerceEvent.Builder(promotionAction, promotion);
 
-            for (int i = 0; i < promotionsJSONArray.length(); ++i) {
+            for (int i = 1; i < promotionsJSONArray.length(); ++i) {
                 promotionMap = promotionsJSONArray.getJSONObject(i);
                 promotion = ConvertPromotion(promotionMap);
                 builder.addPromotion(promotion);
@@ -555,7 +570,7 @@ public class MParticleCordovaPlugin extends CordovaPlugin {
             Impression impression = ConvertImpression(impressionMap);
             builder = new CommerceEvent.Builder(impression);
 
-            for (int i = 0; i < impressionsArray.length(); ++i) {
+            for (int i = 1; i < impressionsArray.length(); ++i) {
                 impressionMap = impressionsArray.getJSONObject(i);
                 impression = ConvertImpression(impressionMap);
                 builder.addImpression(impression);
@@ -696,15 +711,17 @@ public class MParticleCordovaPlugin extends CordovaPlugin {
         return map;
     }
 
-    private static Map<MParticle.IdentityType, String> ConvertUserIdentities(JSONObject jsonObject) throws JSONException {
+    static Map<MParticle.IdentityType, String> ConvertUserIdentities(JSONObject jsonObject) throws JSONException {
         Map<MParticle.IdentityType, String> map = new HashMap();
         if (jsonObject != null) {
             Map<String, String> stringMap = ConvertStringMap(jsonObject);
             for (Map.Entry<String, String> entry : stringMap.entrySet())
             {
                 MParticle.IdentityType identity = ConvertIdentityType(entry.getKey());
-                String value = entry.getValue();
-                map.put(identity, value);
+                if (identity != null) {
+                    String value = entry.getValue();
+                    map.put(identity, value);
+                }
             }
         }
 
@@ -748,13 +765,33 @@ public class MParticleCordovaPlugin extends CordovaPlugin {
             return "other3";
         } else if (val.equals(MParticle.IdentityType.Other4)) {
             return "other4";
+        } else if (val.equals(MParticle.IdentityType.Other5)) {
+            return "other5";
+        } else if (val.equals(MParticle.IdentityType.Other6)) {
+            return "other6";
+        } else if (val.equals(MParticle.IdentityType.Other7)) {
+            return "other7";
+        } else if (val.equals(MParticle.IdentityType.Other8)) {
+            return "other8";
+        } else if (val.equals(MParticle.IdentityType.Other9)) {
+            return "other9";
+        } else if (val.equals(MParticle.IdentityType.Other10)) {
+            return "other10";
+        } else if (val.equals(MParticle.IdentityType.MobileNumber)) {
+            return "mobileNumber";
+        } else if (val.equals(MParticle.IdentityType.PhoneNumber2)) {
+            return "phoneNumber2";
+        } else if (val.equals(MParticle.IdentityType.PhoneNumber3)) {
+            return "phoneNumber3";
         } else {
             return "other";
         }
     }
 
     private static MParticle.IdentityType ConvertIdentityType(String val) {
-        if (val.equals("customerId")) {
+        if (val.equals("other")) {
+            return MParticle.IdentityType.Other;
+        } else if (val.equals("customerId")) {
             return MParticle.IdentityType.CustomerId;
         } else if (val.equals("facebook")) {
             return MParticle.IdentityType.Facebook;
@@ -778,8 +815,26 @@ public class MParticleCordovaPlugin extends CordovaPlugin {
             return MParticle.IdentityType.Other3;
         } else if (val.equals("other4")) {
             return MParticle.IdentityType.Other4;
+        } else if (val.equals("other5")) {
+            return MParticle.IdentityType.Other5;
+        } else if (val.equals("other6")) {
+            return MParticle.IdentityType.Other6;
+        } else if (val.equals("other7")) {
+            return MParticle.IdentityType.Other7;
+        } else if (val.equals("other8")) {
+            return MParticle.IdentityType.Other8;
+        } else if (val.equals("other9")) {
+            return MParticle.IdentityType.Other9;
+        } else if (val.equals("other10")) {
+            return MParticle.IdentityType.Other10;
+        } else if (val.equals("mobileNumber")) {
+            return MParticle.IdentityType.MobileNumber;
+        } else if (val.equals("phoneNumber2")) {
+            return MParticle.IdentityType.PhoneNumber2;
+        } else if (val.equals("phoneNumber3")) {
+            return MParticle.IdentityType.PhoneNumber3;
         } else {
-            return MParticle.IdentityType.Other;
+            return null;
         }
     }
 

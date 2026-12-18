@@ -172,6 +172,94 @@ public class MParticleCordovaTests {
         assertEquals(product1.getUnitPrice(), 19.99, 0.0001);
     }
 
+    @Test
+    public void testExecuteDispatchesLogMPEvent() throws Exception {
+        JSONObject eventJson = new JSONObject();
+        eventJson.put("name", "Custom MP Event");
+        eventJson.put("type", IntFromEventType(MParticle.EventType.Navigation));
+        eventJson.put("info", new JSONObject().put("key", "value"));
+
+        JSONArray args = new JSONArray();
+        args.put(eventJson);
+
+        org.apache.cordova.CallbackContext callbackContext = Mockito.mock(org.apache.cordova.CallbackContext.class);
+        MParticleCordovaPlugin plugin = new MParticleCordovaPlugin();
+        boolean handled = plugin.execute("logMPEvent", args, callbackContext);
+
+        assertTrue(handled);
+        ArgumentCaptor<MPEvent> captor = ArgumentCaptor.forClass(MPEvent.class);
+        Mockito.verify(MParticle.getInstance()).logEvent(captor.capture());
+        assertEquals("Custom MP Event", captor.getValue().getEventName());
+    }
+
+    @Test
+    public void testLogCommerceEventPromotionsDoesNotDuplicateFirst() throws Exception {
+        JSONObject promo1 = new JSONObject().put("id", "p1").put("name", "Promo 1").put("creative", "c1").put("position", "1");
+        JSONObject promo2 = new JSONObject().put("id", "p2").put("name", "Promo 2").put("creative", "c2").put("position", "2");
+        JSONArray promotions = new JSONArray().put(promo1).put(promo2);
+
+        JSONObject jsonCommerceEvent = new JSONObject();
+        jsonCommerceEvent.put("promotionActionType", 0);
+        jsonCommerceEvent.put("promotions", promotions);
+
+        MParticleCordovaPlugin plugin = new MParticleCordovaPlugin();
+        plugin.logCommerceEvent(new JSONArray().put(jsonCommerceEvent));
+
+        ArgumentCaptor<CommerceEvent> captor = ArgumentCaptor.forClass(CommerceEvent.class);
+        Mockito.verify(MParticle.getInstance()).logEvent(captor.capture());
+        assertEquals(2, captor.getValue().getPromotions().size());
+        assertEquals("p1", captor.getValue().getPromotions().get(0).getId());
+        assertEquals("p2", captor.getValue().getPromotions().get(1).getId());
+    }
+
+    @Test
+    public void testLogCommerceEventImpressionsDoesNotDuplicateFirst() throws Exception {
+        JSONObject product = new JSONObject().put("name", "P1").put("sku", "s1").put("price", 5.0);
+        JSONObject imp1 = new JSONObject().put("impressionListName", "List 1").put("products", new JSONArray().put(product));
+        JSONObject imp2 = new JSONObject().put("impressionListName", "List 2").put("products", new JSONArray().put(product));
+
+        JSONObject jsonCommerceEvent = new JSONObject();
+        jsonCommerceEvent.put("impressions", new JSONArray().put(imp1).put(imp2));
+
+        MParticleCordovaPlugin plugin = new MParticleCordovaPlugin();
+        plugin.logCommerceEvent(new JSONArray().put(jsonCommerceEvent));
+
+        ArgumentCaptor<CommerceEvent> captor = ArgumentCaptor.forClass(CommerceEvent.class);
+        Mockito.verify(MParticle.getInstance()).logEvent(captor.capture());
+        assertEquals(2, captor.getValue().getImpressions().size());
+        assertEquals("List 1", captor.getValue().getImpressions().get(0).getListName());
+        assertEquals("List 2", captor.getValue().getImpressions().get(1).getListName());
+    }
+
+    @Test
+    public void testIdentityConversionMapsExtendedTypesWithoutOverwritingOther() throws Exception {
+        JSONObject identities = new JSONObject();
+        identities.put("other", "other-val");
+        identities.put("other5", "other5-val");
+        identities.put("other6", "other6-val");
+        identities.put("other7", "other7-val");
+        identities.put("other8", "other8-val");
+        identities.put("other9", "other9-val");
+        identities.put("other10", "other10-val");
+        identities.put("mobileNumber", "555-0100");
+        identities.put("phoneNumber2", "555-0101");
+        identities.put("phoneNumber3", "555-0102");
+        identities.put("iosIDFA", "ios-only-val");
+
+        Map<MParticle.IdentityType, String> mapped = MParticleCordovaPlugin.ConvertUserIdentities(identities);
+        assertEquals("other-val", mapped.get(MParticle.IdentityType.Other));
+        assertEquals("other5-val", mapped.get(MParticle.IdentityType.Other5));
+        assertEquals("other6-val", mapped.get(MParticle.IdentityType.Other6));
+        assertEquals("other7-val", mapped.get(MParticle.IdentityType.Other7));
+        assertEquals("other8-val", mapped.get(MParticle.IdentityType.Other8));
+        assertEquals("other9-val", mapped.get(MParticle.IdentityType.Other9));
+        assertEquals("other10-val", mapped.get(MParticle.IdentityType.Other10));
+        assertEquals("555-0100", mapped.get(MParticle.IdentityType.MobileNumber));
+        assertEquals("555-0101", mapped.get(MParticle.IdentityType.PhoneNumber2));
+        assertEquals("555-0102", mapped.get(MParticle.IdentityType.PhoneNumber3));
+        assertEquals(10, mapped.size());
+    }
+
 //    @Test
 //    public void testSetUserAttribute() throws Exception {
 //        String key = "Test key";
