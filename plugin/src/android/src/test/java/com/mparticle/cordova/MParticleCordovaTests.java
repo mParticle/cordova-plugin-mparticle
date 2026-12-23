@@ -1,5 +1,6 @@
 package com.mparticle.cordova;
 
+import android.app.Activity;
 import android.provider.ContactsContract;
 
 import com.mparticle.MPEvent;
@@ -9,11 +10,15 @@ import com.mparticle.commerce.CommerceEvent;
 import com.mparticle.commerce.Product;
 import com.mparticle.identity.*;
 
+import org.apache.cordova.CallbackContext;
+import org.apache.cordova.PluginResult;
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 import org.junit.Before;
 import org.junit.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 
@@ -258,6 +263,183 @@ public class MParticleCordovaTests {
         assertEquals("555-0101", mapped.get(MParticle.IdentityType.PhoneNumber2));
         assertEquals("555-0102", mapped.get(MParticle.IdentityType.PhoneNumber3));
         assertEquals(10, mapped.size());
+    }
+
+    @Test
+    public void testReportWrapperRouteRunsOnUiThreadWithHost() throws Exception {
+        MParticle.Internal internal = Mockito.mock(MParticle.Internal.class);
+        Mockito.when(MParticle.getInstance().Internal()).thenReturn(internal);
+
+        Activity hostActivity = Mockito.mock(Activity.class);
+        MParticleCordovaPlugin plugin = new MParticleCordovaPlugin() {
+            @Override
+            Activity getHostActivity() {
+                return hostActivity;
+            }
+        };
+
+        JSONArray args = new JSONArray();
+        args.put("/orders/:id");
+        args.put("route-1");
+        args.put(new JSONObject().put("tab", "recent"));
+
+        CallbackContext callbackContext = Mockito.mock(CallbackContext.class);
+        assertTrue(plugin.execute("reportWrapperRoute", args, callbackContext));
+
+        ArgumentCaptor<Runnable> runnableCaptor = ArgumentCaptor.forClass(Runnable.class);
+        Mockito.verify(hostActivity).runOnUiThread(runnableCaptor.capture());
+        Mockito.verify(internal, Mockito.never()).reportWrapperRoute(
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any()
+        );
+        Mockito.verify(callbackContext).sendPluginResult(Mockito.any(PluginResult.class));
+
+        runnableCaptor.getValue().run();
+
+        Map<String, String> expectedAttrs = new HashMap<String, String>();
+        expectedAttrs.put("tab", "recent");
+        Mockito.verify(internal).reportWrapperRoute("/orders/:id", "route-1", expectedAttrs, hostActivity);
+    }
+
+    @Test
+    public void testReportWrapperRouteWithoutHostDoesNothing() throws Exception {
+        MParticle.Internal internal = Mockito.mock(MParticle.Internal.class);
+        Mockito.when(MParticle.getInstance().Internal()).thenReturn(internal);
+
+        MParticleCordovaPlugin plugin = new MParticleCordovaPlugin() {
+            @Override
+            Activity getHostActivity() {
+                return null;
+            }
+        };
+
+        JSONArray args = new JSONArray();
+        args.put("/home");
+        args.put("route-home");
+
+        CallbackContext callbackContext = Mockito.mock(CallbackContext.class);
+        assertTrue(plugin.execute("reportWrapperRoute", args, callbackContext));
+
+        Mockito.verify(internal, Mockito.never()).reportWrapperRoute(
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any()
+        );
+        Mockito.verify(callbackContext).sendPluginResult(Mockito.any(PluginResult.class));
+    }
+
+    @Test
+    public void testKeyedSelectPlacementsQueuesBehindReportWrapperRoute() throws Exception {
+        MParticle.Internal internal = Mockito.mock(MParticle.Internal.class);
+        Mockito.when(MParticle.getInstance().Internal()).thenReturn(internal);
+
+        final List<Runnable> uiQueue = new ArrayList<Runnable>();
+        Activity hostActivity = Mockito.mock(Activity.class);
+        Mockito.doAnswer(invocation -> {
+            uiQueue.add(invocation.getArgument(0));
+            return null;
+        }).when(hostActivity).runOnUiThread(Mockito.any(Runnable.class));
+
+        Runnable keyedCall = Mockito.mock(Runnable.class);
+        Runnable fallbackCall = Mockito.mock(Runnable.class);
+
+        MParticleCordovaPlugin plugin = new MParticleCordovaPlugin() {
+            @Override
+            Activity getHostActivity() {
+                return hostActivity;
+            }
+
+            @Override
+            RoktPluginDelegate createRoktDelegate() {
+                return new RoktPluginDelegate() {
+                    @Override
+                    public void selectPlacements(JSONArray args, CallbackContext callbackContext) throws JSONException {
+                        RoktKitAvailability.dispatchKeyedSelectPlacements(
+                                hostActivity, callbackContext, keyedCall, fallbackCall);
+                    }
+
+                    @Override
+                    public void selectShoppableAds(JSONArray args, CallbackContext callbackContext) {
+                    }
+
+                    @Override
+                    public void purchaseFinalized(JSONArray args, CallbackContext callbackContext) {
+                    }
+
+                    @Override
+                    public void setSessionId(JSONArray args, CallbackContext callbackContext) {
+                    }
+
+                    @Override
+                    public void getSessionId(CallbackContext callbackContext) {
+                    }
+
+                    @Override
+                    public void roktEvents(JSONArray args, CallbackContext callbackContext) {
+                    }
+
+                    @Override
+                    public void onDestroy() {
+                    }
+                };
+            }
+        };
+
+        JSONArray routeArgs = new JSONArray();
+        routeArgs.put("/checkout");
+        routeArgs.put("route-1");
+        CallbackContext routeCb = Mockito.mock(CallbackContext.class);
+        assertTrue(plugin.execute("reportWrapperRoute", routeArgs, routeCb));
+
+        JSONArray placementArgs = new JSONArray();
+        placementArgs.put("RoktExperience");
+        placementArgs.put(new JSONObject());
+        placementArgs.put(JSONObject.NULL);
+        placementArgs.put("route-1");
+        CallbackContext placementCb = Mockito.mock(CallbackContext.class);
+        assertTrue(plugin.execute("selectPlacements", placementArgs, placementCb));
+
+        assertEquals(2, uiQueue.size());
+        Mockito.verify(internal, Mockito.never()).reportWrapperRoute(
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
+        Mockito.verify(keyedCall, Mockito.never()).run();
+        Mockito.verify(placementCb, Mockito.never()).success();
+
+        for (Runnable r : uiQueue) {
+            r.run();
+        }
+
+        InOrder order = Mockito.inOrder(internal, keyedCall);
+        order.verify(internal).reportWrapperRoute("/checkout", "route-1", null, hostActivity);
+        order.verify(keyedCall).run();
+        Mockito.verify(fallbackCall, Mockito.never()).run();
+        Mockito.verify(placementCb).success();
+    }
+
+    @Test
+    public void testKeyedSelectPlacementsFallsBackWhenRouteMethodMissing() throws Exception {
+        Activity hostActivity = Mockito.mock(Activity.class);
+        CallbackContext callbackContext = Mockito.mock(CallbackContext.class);
+        Runnable fallbackCall = Mockito.mock(Runnable.class);
+
+        RoktKitAvailability.dispatchKeyedSelectPlacements(
+                hostActivity,
+                callbackContext,
+                () -> {
+                    throw new NoSuchMethodError("selectPlacementsForWrapperRoute");
+                },
+                fallbackCall
+        );
+
+        ArgumentCaptor<Runnable> runnableCaptor = ArgumentCaptor.forClass(Runnable.class);
+        Mockito.verify(hostActivity).runOnUiThread(runnableCaptor.capture());
+        runnableCaptor.getValue().run();
+
+        Mockito.verify(fallbackCall).run();
+        Mockito.verify(callbackContext).success();
     }
 
 //    @Test

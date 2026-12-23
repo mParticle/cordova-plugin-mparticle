@@ -105,6 +105,10 @@ var mparticle = {
     exec('logScreenEvent', [screenName, attributes])
   },
 
+  _reportWrapperRoute: function (screenName, routeKey, attributes) {
+    exec('reportWrapperRoute', [screenName, typeof routeKey === 'string' ? routeKey : null, attributes || null])
+  },
+
   setATTStatus: function (status, timestamp) {
     exec('setATTStatus', [status, timestamp])
   },

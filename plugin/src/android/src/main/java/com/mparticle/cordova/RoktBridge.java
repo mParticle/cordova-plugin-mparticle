@@ -1,5 +1,7 @@
 package com.mparticle.cordova;
 
+import android.app.Activity;
+
 import com.mparticle.MParticle;
 import com.mparticle.internal.Logger;
 import com.mparticle.kits.MParticleRoktKt;
@@ -17,6 +19,7 @@ import kotlinx.coroutines.flow.Flow;
 import kotlinx.coroutines.flow.FlowKt;
 
 import org.apache.cordova.CallbackContext;
+import org.apache.cordova.CordovaInterface;
 import org.apache.cordova.PluginResult;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -28,7 +31,12 @@ import java.util.Map;
 import java.util.concurrent.CancellationException;
 
 final class RoktBridge implements RoktPluginDelegate {
+    private final CordovaInterface cordova;
     private final Map<String, CoroutineScope> roktEventScopes = new HashMap<>();
+
+    RoktBridge(final CordovaInterface cordova) {
+        this.cordova = cordova;
+    }
 
     private com.mparticle.kits.Rokt rokt() {
         return MParticleRoktKt.getRokt(MParticle.getInstance());
@@ -39,9 +47,23 @@ final class RoktBridge implements RoktPluginDelegate {
         final String identifier = args.getString(0);
         final JSONObject attributesMap = args.getJSONObject(1);
         final JSONObject configMap = args.isNull(2) ? null : args.getJSONObject(2);
+        final Object rawRouteKey = args.length() > 3 ? args.opt(3) : null;
+        final String routeKey = rawRouteKey instanceof String ? (String) rawRouteKey : null;
 
         final Map<String, String> attributes = convertStringMap(attributesMap);
         final RoktConfig roktConfig = buildRoktConfig(configMap);
+
+        if (routeKey != null && routeKey.length() > 0) {
+            final com.mparticle.kits.Rokt rokt = rokt();
+            final Activity hostActivity = cordova != null ? cordova.getActivity() : null;
+            RoktKitAvailability.dispatchKeyedSelectPlacements(
+                hostActivity,
+                callbackContext,
+                () -> rokt.selectPlacementsForWrapperRoute(identifier, attributes, null, null, roktConfig, routeKey),
+                () -> rokt.selectPlacements(identifier, attributes, null, null, roktConfig)
+            );
+            return;
+        }
 
         rokt().selectPlacements(
             identifier,

@@ -11,10 +11,10 @@ This release targets the following native SDKs:
 
 | Platform | Dependency | Version |
 | --- | --- | --- |
-| iOS | [`mparticle-apple-sdk`](https://github.com/mParticle/mparticle-apple-sdk) Swift package | `9.9.0` up to, not including, `10.0.0` |
-| Android | `com.mparticle:android-core` | `6.2.0` ([release](https://github.com/mParticle/mparticle-android-sdk/releases/tag/6.2.0)) |
+| iOS | [`mparticle-apple-sdk`](https://github.com/mParticle/mparticle-apple-sdk) Swift package | `9.11.0` up to, not including, `10.0.0` |
+| Android | `com.mparticle:android-core` | `6.3.0` ([release](https://github.com/mParticle/mparticle-android-sdk/releases/tag/6.3.0)) |
 
-When using Rokt, also install `@mparticle/cordova-rokt-kit`, which adds the [`mp-apple-integration-rokt`](https://github.com/mparticle-integrations/mp-apple-integration-rokt) Swift package (`9.9.0` up to `10.0.0`) on iOS and `com.mparticle:android-rokt-kit:6.2.0` on Android. On Android, the core plugin compiles against the Rokt kit via `compileOnly` and guards Rokt APIs at runtime — apps without the kit build successfully, and Rokt method calls return an error until the kit is installed.
+When using Rokt, also install `@mparticle/cordova-rokt-kit`, which adds the [`mp-apple-integration-rokt`](https://github.com/mparticle-integrations/mp-apple-integration-rokt) Swift package (`9.9.0` up to `10.0.0`) on iOS and `com.mparticle:android-rokt-kit:6.3.0` on Android. On Android, the core plugin compiles against the Rokt kit via `compileOnly` and guards Rokt APIs at runtime — apps without the kit build successfully, and Rokt method calls return an error until the kit is installed.
 
 # Installation
 

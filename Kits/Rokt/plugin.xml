@@ -9,7 +9,7 @@
         <engine name="cordova-ios" version=">=8.0.0" />
     </engines>
     <platform name="android">
-        <framework src="com.mparticle:android-rokt-kit:6.2.0"/>
+        <framework src="com.mparticle:android-rokt-kit:6.3.0"/>
     </platform>
     <!-- The iOS dependency is a Swift package: see Package.swift. -->
     <platform name="ios" package="swift" />

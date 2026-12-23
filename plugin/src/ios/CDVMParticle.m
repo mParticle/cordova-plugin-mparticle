@@ -3,6 +3,30 @@
 @import mParticle_Apple_SDK_ObjC;
 @import RoktContracts;
 
+@interface MParticle (MPWrapperAutoScreenSPI)
+- (void)mp_reportWrapperRoute:(nullable NSString *)screenName
+                     routeKey:(nullable NSString *)routeKey
+                   attributes:(nullable NSDictionary<NSString *, id> *)attributes
+               hostController:(UIViewController *)hostController;
+@end
+
+@interface MPRokt (MPWrapperAutoScreenSPI)
+- (void)mp_selectPlacements:(NSString *)identifier
+                 attributes:(nullable NSDictionary<NSString *, NSString *> *)attributes
+              embeddedViews:(nullable NSDictionary<NSString *, RoktEmbeddedView *> *)embeddedViews
+                     config:(nullable RoktConfig *)config
+                    onEvent:(nullable void (^)(RoktEvent * _Nonnull))onEvent
+                   routeKey:(nullable NSString *)routeKey;
+@end
+
+static void MPRunOnMainThread(dispatch_block_t block) {
+    if ([NSThread isMainThread]) {
+        block();
+    } else {
+        dispatch_async(dispatch_get_main_queue(), block);
+    }
+}
+
 @interface CDVMParticle : CDVPlugin
 @end
 
@@ -52,15 +76,42 @@
 }
 
 - (void)logScreenEvent:(CDVInvokedUrlCommand*)command {
-    [self.commandDelegate runInBackground:^{
-        NSString *screenName = [command.arguments objectAtIndex:0];
-        NSDictionary *attributes = [command.arguments objectAtIndex:1];
-        
-        [[MParticle sharedInstance] logScreen:screenName eventInfo:attributes];
-        
+    MPRunOnMainThread(^{
+        id rawScreenName = command.arguments.count > 0 ? [command.arguments objectAtIndex:0] : nil;
+        id rawAttributes = command.arguments.count > 1 ? [command.arguments objectAtIndex:1] : nil;
+        NSString *screenName = [rawScreenName isKindOfClass:[NSString class]] ? rawScreenName : nil;
+        NSDictionary *attributes = [rawAttributes isKindOfClass:[NSDictionary class]] ? rawAttributes : nil;
+
+        if (screenName.length > 0) {
+            [[MParticle sharedInstance] logScreen:screenName eventInfo:attributes];
+        }
+
         CDVPluginResult* pluginResult = [CDVPluginResult resultWithStatus:CDVCommandStatus_OK];
         [self.commandDelegate sendPluginResult:pluginResult callbackId:command.callbackId];
-    }];
+    });
+}
+
+- (void)reportWrapperRoute:(CDVInvokedUrlCommand*)command {
+    MPRunOnMainThread(^{
+        id rawScreenName = command.arguments.count > 0 ? [command.arguments objectAtIndex:0] : nil;
+        id rawRouteKey = command.arguments.count > 1 ? [command.arguments objectAtIndex:1] : nil;
+        id rawAttributes = command.arguments.count > 2 ? [command.arguments objectAtIndex:2] : nil;
+        NSString *screenName = [rawScreenName isKindOfClass:[NSString class]] ? rawScreenName : nil;
+        NSString *routeKey = [rawRouteKey isKindOfClass:[NSString class]] ? rawRouteKey : nil;
+        NSDictionary *attributes = [rawAttributes isKindOfClass:[NSDictionary class]] ? rawAttributes : nil;
+
+        MParticle *mp = [MParticle sharedInstance];
+        UIViewController *hostController = self.viewController;
+        if (mp != nil && hostController != nil && [mp respondsToSelector:@selector(mp_reportWrapperRoute:routeKey:attributes:hostController:)]) {
+            [mp mp_reportWrapperRoute:screenName
+                             routeKey:routeKey
+                           attributes:attributes
+                       hostController:hostController];
+        }
+
+        CDVPluginResult *pluginResult = [CDVPluginResult resultWithStatus:CDVCommandStatus_OK];
+        [self.commandDelegate sendPluginResult:pluginResult callbackId:command.callbackId];
+    });
 }
 
 - (void)setATTStatus:(CDVInvokedUrlCommand*)command {
@@ -388,29 +439,61 @@
 }
 
 - (void)selectPlacements:(CDVInvokedUrlCommand*)command {
-    [self.commandDelegate runInBackground:^{
-        NSString *identifier = [command.arguments objectAtIndex:0];
-        NSDictionary *attributes = [command.arguments objectAtIndex:1];
-        NSDictionary *configDict = [command.arguments objectAtIndex:2];
+    MPRunOnMainThread(^{
+        id rawIdentifier = command.arguments.count > 0 ? [command.arguments objectAtIndex:0] : nil;
+        id rawAttributes = command.arguments.count > 1 ? [command.arguments objectAtIndex:1] : nil;
+        id rawConfigDict = command.arguments.count > 2 ? [command.arguments objectAtIndex:2] : nil;
+        id rawRouteKey = command.arguments.count > 3 ? [command.arguments objectAtIndex:3] : nil;
+
+        NSString *identifier = [rawIdentifier isKindOfClass:[NSString class]] ? rawIdentifier : nil;
+        if (identifier == nil) {
+            CDVPluginResult *err = [CDVPluginResult resultWithStatus:CDVCommandStatus_ERROR
+                                                     messageAsString:@"identifier must be a string"];
+            [self.commandDelegate sendPluginResult:err callbackId:command.callbackId];
+            return;
+        }
+        NSDictionary *attributes = [rawAttributes isKindOfClass:[NSDictionary class]] ? rawAttributes : nil;
+        NSDictionary *configDict = [rawConfigDict isKindOfClass:[NSDictionary class]] ? rawConfigDict : nil;
+        NSString *routeKey = [rawRouteKey isKindOfClass:[NSString class]] ? rawRouteKey : nil;
 
         RoktConfig *config = [self buildRoktConfigFromDict:configDict];
+        MPRokt *rokt = [MParticle sharedInstance].rokt;
 
-        [[MParticle sharedInstance].rokt selectPlacements:identifier
-                                             attributes:attributes
-                                          embeddedViews:nil
-                                                config:config
-                                               onEvent:nil];
+        if (routeKey.length > 0 && [rokt respondsToSelector:@selector(mp_selectPlacements:attributes:embeddedViews:config:onEvent:routeKey:)]) {
+            [rokt mp_selectPlacements:identifier
+                           attributes:attributes
+                        embeddedViews:nil
+                               config:config
+                              onEvent:nil
+                             routeKey:routeKey];
+        } else {
+            [rokt selectPlacements:identifier
+                        attributes:attributes
+                     embeddedViews:nil
+                            config:config
+                           onEvent:nil];
+        }
 
         CDVPluginResult* pluginResult = [CDVPluginResult resultWithStatus:CDVCommandStatus_OK];
         [self.commandDelegate sendPluginResult:pluginResult callbackId:command.callbackId];
-    }];
+    });
 }
 
 - (void)selectShoppableAds:(CDVInvokedUrlCommand*)command {
-    [self.commandDelegate runInBackground:^{
-        NSString *identifier = [command.arguments objectAtIndex:0];
-        NSDictionary *attributes = [command.arguments objectAtIndex:1];
-        NSDictionary *configDict = [command.arguments objectAtIndex:2];
+    MPRunOnMainThread(^{
+        id rawIdentifier = command.arguments.count > 0 ? [command.arguments objectAtIndex:0] : nil;
+        id rawAttributes = command.arguments.count > 1 ? [command.arguments objectAtIndex:1] : nil;
+        id rawConfigDict = command.arguments.count > 2 ? [command.arguments objectAtIndex:2] : nil;
+
+        NSString *identifier = [rawIdentifier isKindOfClass:[NSString class]] ? rawIdentifier : nil;
+        if (identifier == nil) {
+            CDVPluginResult *err = [CDVPluginResult resultWithStatus:CDVCommandStatus_ERROR
+                                                     messageAsString:@"identifier must be a string"];
+            [self.commandDelegate sendPluginResult:err callbackId:command.callbackId];
+            return;
+        }
+        NSDictionary *attributes = [rawAttributes isKindOfClass:[NSDictionary class]] ? rawAttributes : nil;
+        NSDictionary *configDict = [rawConfigDict isKindOfClass:[NSDictionary class]] ? rawConfigDict : nil;
 
         RoktConfig *config = [self buildRoktConfigFromDict:configDict];
 
@@ -421,7 +504,7 @@
 
         CDVPluginResult* pluginResult = [CDVPluginResult resultWithStatus:CDVCommandStatus_OK];
         [self.commandDelegate sendPluginResult:pluginResult callbackId:command.callbackId];
-    }];
+    });
 }
 
 - (void)purchaseFinalized:(CDVInvokedUrlCommand*)command {
@@ -440,14 +523,15 @@
 }
 
 - (void)setSessionId:(CDVInvokedUrlCommand*)command {
-    [self.commandDelegate runInBackground:^{
-        NSString *sessionId = [command.arguments objectAtIndex:0];
+    MPRunOnMainThread(^{
+        id rawSessionId = command.arguments.count > 0 ? [command.arguments objectAtIndex:0] : nil;
+        NSString *sessionId = [rawSessionId isKindOfClass:[NSString class]] ? rawSessionId : nil;
         if (sessionId.length > 0) {
             [[MParticle sharedInstance].rokt setSessionId:sessionId];
         }
         CDVPluginResult *pluginResult = [CDVPluginResult resultWithStatus:CDVCommandStatus_OK];
         [self.commandDelegate sendPluginResult:pluginResult callbackId:command.callbackId];
-    }];
+    });
 }
 
 - (void)getSessionId:(CDVInvokedUrlCommand*)command {

@@ -1,5 +1,6 @@
 package com.mparticle.cordova;
 
+import android.app.Activity;
 import android.util.Log;
 
 import com.mparticle.MPEvent;
@@ -64,6 +65,9 @@ public class MParticleCordovaPlugin extends CordovaPlugin {
             logCommerceEvent(args);
         } else if (action.equals("logScreenEvent")) {
             logScreenEvent(args);
+        } else if (action.equals("reportWrapperRoute")) {
+            reportWrapperRoute(args, callbackContext);
+            return true;
         } else if (action.equals("setUserAttribute")) {
             setUserAttribute(args);
         } else if (action.equals("setUserAttributeArray")) {
@@ -134,9 +138,17 @@ public class MParticleCordovaPlugin extends CordovaPlugin {
         return true;
     }
 
+    Activity getHostActivity() {
+        return cordova != null ? cordova.getActivity() : null;
+    }
+
+    RoktPluginDelegate createRoktDelegate() {
+        return RoktKitAvailability.createDelegate(cordova);
+    }
+
     private RoktPluginDelegate getRoktDelegate() {
         if (!roktDelegateInitialized) {
-            roktDelegate = RoktKitAvailability.createDelegate();
+            roktDelegate = createRoktDelegate();
             roktDelegateInitialized = true;
         }
         return roktDelegate;
@@ -203,6 +215,32 @@ public class MParticleCordovaPlugin extends CordovaPlugin {
         Map<String, String> attributes = ConvertStringMap(attributesMap);
 
         MParticle.getInstance().logScreen(event, attributes);
+    }
+
+    public void reportWrapperRoute(final JSONArray args, final CallbackContext callbackContext) throws JSONException {
+        final Object rawScreenName = args.length() > 0 ? args.opt(0) : null;
+        final Object rawRouteKey = args.length() > 1 ? args.opt(1) : null;
+        final String screenName = rawScreenName instanceof String ? (String) rawScreenName : null;
+        final String routeKey = rawRouteKey instanceof String ? (String) rawRouteKey : null;
+        final JSONObject attributesMap = args.length() > 2 && !args.isNull(2) ? args.optJSONObject(2) : null;
+        final Map<String, String> attributes = attributesMap != null ? ConvertStringMap(attributesMap) : null;
+        final Activity hostActivity = getHostActivity();
+
+        if (hostActivity != null) {
+            final MParticle instance = MParticle.getInstance();
+            if (instance != null) {
+                hostActivity.runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        MParticle.Internal internal = instance.Internal();
+                        if (internal != null) {
+                            internal.reportWrapperRoute(screenName, routeKey, attributes, hostActivity);
+                        }
+                    }
+                });
+            }
+        }
+        callbackContext.sendPluginResult(new PluginResult(PluginResult.Status.OK));
     }
 
     public void setUserAttribute(final JSONArray args) throws JSONException {
