@@ -8,6 +8,9 @@
                      routeKey:(nullable NSString *)routeKey
                    attributes:(nullable NSDictionary<NSString *, id> *)attributes
                hostController:(UIViewController *)hostController;
+- (BOOL)mp_isAutoScreenTrackingActive;
+- (nullable id)mp_addAutoScreenEnabledObserver:(void (^)(BOOL active))observer;
+- (void)mp_removeAutoScreenEnabledObserver:(nullable id)token;
 @end
 
 @interface MPRokt (MPWrapperAutoScreenSPI)
@@ -27,7 +30,26 @@ static void MPRunOnMainThread(dispatch_block_t block) {
     }
 }
 
+static NSString *MPNonBlankRouteKey(id rawRouteKey) {
+    if (![rawRouteKey isKindOfClass:[NSString class]]) {
+        return nil;
+    }
+    NSString *key = (NSString *)rawRouteKey;
+    static NSCharacterSet *blankChars = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        NSMutableCharacterSet *set = [[NSCharacterSet whitespaceAndNewlineCharacterSet] mutableCopy];
+        [set addCharactersInString:@"\uFEFF"];
+        blankChars = [set copy];
+    });
+    NSString *trimmed = [key stringByTrimmingCharactersInSet:blankChars];
+    return trimmed.length > 0 ? key : nil;
+}
+
 @interface CDVMParticle : CDVPlugin
+@property (nonatomic, copy, nullable) NSString *autoScreenObserverCallbackId;
+@property (nonatomic, strong, nullable) id autoScreenObserverToken;
+@property (nonatomic, strong, nullable) NSNumber *lastSentAutoScreenEnabled;
 @end
 
 @implementation CDVMParticle
@@ -91,13 +113,110 @@ static void MPRunOnMainThread(dispatch_block_t block) {
     });
 }
 
+- (void)onReset {
+    MPRunOnMainThread(^{
+        [self releaseAutoScreenObserverCallback];
+    });
+    [super onReset];
+}
+
+- (void)dispose {
+    MPRunOnMainThread(^{
+        [self releaseAutoScreenObserverCallback];
+    });
+    [super dispose];
+}
+
+- (void)releaseAutoScreenObserverCallback {
+    NSString *callbackId = self.autoScreenObserverCallbackId;
+    id token = self.autoScreenObserverToken;
+    self.autoScreenObserverCallbackId = nil;
+    self.autoScreenObserverToken = nil;
+    self.lastSentAutoScreenEnabled = nil;
+
+    if (token != nil) {
+        MParticle *target = [MParticle sharedInstance];
+        if (target != nil && [target respondsToSelector:@selector(mp_removeAutoScreenEnabledObserver:)]) {
+            [target mp_removeAutoScreenEnabledObserver:token];
+        }
+    }
+    if (callbackId != nil) {
+        CDVPluginResult *releaseResult = [CDVPluginResult resultWithStatus:CDVCommandStatus_NO_RESULT];
+        [releaseResult setKeepCallbackAsBool:NO];
+        [self.commandDelegate sendPluginResult:releaseResult callbackId:callbackId];
+    }
+}
+
+- (void)sendCurrentAutoScreenStateForCallbackId:(NSString *)callbackId instance:(MParticle *)instance {
+    if (![self.autoScreenObserverCallbackId isEqualToString:callbackId]) {
+        return;
+    }
+    BOOL active = NO;
+    if (instance != nil && [instance respondsToSelector:@selector(mp_isAutoScreenTrackingActive)]) {
+        active = [instance mp_isAutoScreenTrackingActive];
+    }
+    if (self.lastSentAutoScreenEnabled != nil && [self.lastSentAutoScreenEnabled boolValue] == active) {
+        return;
+    }
+    self.lastSentAutoScreenEnabled = @(active);
+    CDVPluginResult *result = [CDVPluginResult resultWithStatus:CDVCommandStatus_OK messageAsBool:active];
+    [result setKeepCallbackAsBool:YES];
+    [self.commandDelegate sendPluginResult:result callbackId:callbackId];
+}
+
+- (void)observeAutoScreenEnabled:(CDVInvokedUrlCommand*)command {
+    MPRunOnMainThread(^{
+        [self releaseAutoScreenObserverCallback];
+
+        MParticle *mp = [MParticle sharedInstance];
+        if (mp == nil ||
+            ![mp respondsToSelector:@selector(mp_addAutoScreenEnabledObserver:)] ||
+            ![mp respondsToSelector:@selector(mp_removeAutoScreenEnabledObserver:)] ||
+            ![mp respondsToSelector:@selector(mp_isAutoScreenTrackingActive)]) {
+            CDVPluginResult *err = [CDVPluginResult resultWithStatus:CDVCommandStatus_ERROR
+                                                     messageAsString:@"Auto-screen enabled observer SPI unavailable"];
+            [self.commandDelegate sendPluginResult:err callbackId:command.callbackId];
+            return;
+        }
+
+        NSString *callbackId = [command.callbackId copy];
+        self.autoScreenObserverCallbackId = callbackId;
+        __weak typeof(self) weakSelf = self;
+        id token = [mp mp_addAutoScreenEnabledObserver:^(BOOL active) {
+            (void)active;
+            MPRunOnMainThread(^{
+                __strong typeof(weakSelf) strongSelf = weakSelf;
+                if (strongSelf == nil) {
+                    return;
+                }
+                [strongSelf sendCurrentAutoScreenStateForCallbackId:callbackId
+                                                           instance:[MParticle sharedInstance]];
+            });
+        }];
+        if (token == nil) {
+            if ([self.autoScreenObserverCallbackId isEqualToString:callbackId]) {
+                self.autoScreenObserverCallbackId = nil;
+                self.lastSentAutoScreenEnabled = nil;
+            }
+            CDVPluginResult *err = [CDVPluginResult resultWithStatus:CDVCommandStatus_ERROR
+                                                     messageAsString:@"Failed to register auto-screen enabled observer"];
+            [self.commandDelegate sendPluginResult:err callbackId:callbackId];
+            return;
+        }
+
+        self.autoScreenObserverToken = token;
+
+        [self sendCurrentAutoScreenStateForCallbackId:callbackId instance:mp];
+    });
+}
+
 - (void)reportWrapperRoute:(CDVInvokedUrlCommand*)command {
     MPRunOnMainThread(^{
         id rawScreenName = command.arguments.count > 0 ? [command.arguments objectAtIndex:0] : nil;
         id rawRouteKey = command.arguments.count > 1 ? [command.arguments objectAtIndex:1] : nil;
         id rawAttributes = command.arguments.count > 2 ? [command.arguments objectAtIndex:2] : nil;
         NSString *screenName = [rawScreenName isKindOfClass:[NSString class]] ? rawScreenName : nil;
-        NSString *routeKey = [rawRouteKey isKindOfClass:[NSString class]] ? rawRouteKey : nil;
+        NSString *routeKey = MPNonBlankRouteKey(rawRouteKey);
         NSDictionary *attributes = [rawAttributes isKindOfClass:[NSDictionary class]] ? rawAttributes : nil;
 
         MParticle *mp = [MParticle sharedInstance];
@@ -454,12 +573,12 @@ static void MPRunOnMainThread(dispatch_block_t block) {
         }
         NSDictionary *attributes = [rawAttributes isKindOfClass:[NSDictionary class]] ? rawAttributes : nil;
         NSDictionary *configDict = [rawConfigDict isKindOfClass:[NSDictionary class]] ? rawConfigDict : nil;
-        NSString *routeKey = [rawRouteKey isKindOfClass:[NSString class]] ? rawRouteKey : nil;
+        NSString *routeKey = MPNonBlankRouteKey(rawRouteKey);
 
         RoktConfig *config = [self buildRoktConfigFromDict:configDict];
         MPRokt *rokt = [MParticle sharedInstance].rokt;
 
-        if (routeKey.length > 0 && [rokt respondsToSelector:@selector(mp_selectPlacements:attributes:embeddedViews:config:onEvent:routeKey:)]) {
+        if (routeKey != nil && [rokt respondsToSelector:@selector(mp_selectPlacements:attributes:embeddedViews:config:onEvent:routeKey:)]) {
             [rokt mp_selectPlacements:identifier
                            attributes:attributes
                         embeddedViews:nil

@@ -1,6 +1,44 @@
 'use strict'
+/* global window, document */
 
 var cordova = require('cordova')
+
+var isNonBlankString = function (value) {
+  return typeof value === 'string' && value.replace(/\u0085/g, '').trim().length > 0
+}
+
+var isPlainAttributesObject = function (attributes) {
+  return attributes !== null &&
+    typeof attributes === 'object' &&
+    !Array.isArray(attributes) &&
+    typeof attributes.toJSON !== 'function' &&
+    Object.prototype.toString.call(attributes) === '[object Object]'
+}
+
+var nonBlankRouteKey = function (routeKey) {
+  return isNonBlankString(routeKey) ? routeKey : null
+}
+
+var routeMonitorSession = Date.now().toString(36)
+var routeKeySeq = 0
+var routeMonitorGeneration = 0
+var currentRouteKey = null
+var currentRawRoute = null
+var routeMonitorActive = false
+var routeMonitorBound = false
+var reportingRoute = false
+var nativeAutoScreenEnabled = false
+var autoScreenConfig = {
+  enabled: true,
+  nameExtractor: null,
+  routeFilter: null
+}
+var installedPushState = null
+var installedReplaceState = null
+var savedPushState = null
+var savedReplaceState = null
+var onPopState = null
+var onHashChange = null
 
 var exec = function (action, args) {
   cordova.exec(function (winParam) {},
@@ -102,11 +140,47 @@ var mparticle = {
   },
 
   logScreenEvent: function (screenName, attributes) {
+    var isIOS = cordova && cordova.platformId === 'ios'
+    var willLog = isIOS
+      ? (typeof screenName === 'string' && screenName.length > 0)
+      : (isNonBlankString(screenName) && isPlainAttributesObject(attributes))
+    if (willLog) {
+      currentRouteKey = null
+      if (routeMonitorActive && typeof window !== 'undefined') {
+        var currentParts = routePartsFromLocation(window.location)
+        if (currentParts) {
+          currentRawRoute = currentParts.raw
+        }
+      }
+    }
     exec('logScreenEvent', [screenName, attributes])
   },
 
+  configureAutoScreenTracking: function (options) {
+    var opts = (options && typeof options === 'object') ? options : {}
+    if (typeof opts.enabled === 'boolean') {
+      autoScreenConfig.enabled = opts.enabled
+    }
+    var hooksChanged = false
+    if (Object.prototype.hasOwnProperty.call(opts, 'nameExtractor')) {
+      autoScreenConfig.nameExtractor = typeof opts.nameExtractor === 'function' ? opts.nameExtractor : null
+      hooksChanged = true
+    }
+    if (Object.prototype.hasOwnProperty.call(opts, 'routeFilter')) {
+      autoScreenConfig.routeFilter = typeof opts.routeFilter === 'function' ? opts.routeFilter : null
+      hooksChanged = true
+    }
+    if (!autoScreenConfig.enabled) {
+      stopRouteMonitor()
+    } else if (nativeAutoScreenEnabled && !routeMonitorActive) {
+      startRouteMonitor()
+    } else if (hooksChanged) {
+      currentRawRoute = null
+    }
+  },
+
   _reportWrapperRoute: function (screenName, routeKey, attributes) {
-    exec('reportWrapperRoute', [screenName, typeof routeKey === 'string' ? routeKey : null, attributes || null])
+    exec('reportWrapperRoute', [screenName, nonBlankRouteKey(routeKey), attributes || null])
   },
 
   setATTStatus: function (status, timestamp) {
@@ -507,7 +581,14 @@ var mparticle = {
         edgeToEdgeDisplay: (config && config.edgeToEdgeDisplay !== undefined) ? config.edgeToEdgeDisplay : defaultConfig.edgeToEdgeDisplay
       }
 
-      exec('selectPlacements', [identifier, attributes || {}, finalConfig])
+      if (routeMonitorActive) {
+        reportCurrentRoute(false)
+      }
+      var placementArgs = [identifier, attributes || {}, finalConfig]
+      if (currentRouteKey !== null) {
+        placementArgs.push(currentRouteKey)
+      }
+      exec('selectPlacements', placementArgs)
     },
 
     selectShoppableAds: function (identifier, attributes, config) {
@@ -703,6 +784,365 @@ mparticle.CommerceEvent.createPromotionEvent = function (promotionActionType, pr
 mparticle.CommerceEvent.createImpressionEvent = function (impressions) {
   return new mparticle.CommerceEvent()
     .setImpressions(impressions)
+}
+
+var nextRouteKey = function () {
+  return 'cdv-' + routeMonitorSession + '-' + (++routeKeySeq)
+}
+
+var ALLOWED_DIGIT_ROUTE_SEGMENTS = {
+  v1: true,
+  v2: true,
+  v3: true,
+  v4: true,
+  '2fa': true,
+  oauth2: true,
+  i18n: true
+}
+
+var CREDENTIAL_ROUTE_PREFIXES = {
+  reset: true,
+  password: true,
+  'password-reset': true,
+  'reset-password': true,
+  verify: true,
+  token: true,
+  tokens: true,
+  invite: true,
+  magic: true,
+  activate: true,
+  unsubscribe: true,
+  otp: true,
+  secret: true,
+  nonce: true,
+  ticket: true,
+  recovery: true,
+  recover: true,
+  confirm: true
+}
+
+var MAX_CUSTOM_SCREEN_NAME_LENGTH = 256
+
+var DIGIT_RE = (function () {
+  try {
+    return new RegExp('\\p{Nd}', 'u')
+  } catch (err) {
+    return /\d|[\x80-\uffff]/
+  }
+})()
+
+var decodeSegment = function (seg) {
+  try {
+    return decodeURIComponent(seg)
+  } catch (err) {
+    return null
+  }
+}
+
+var isSensitiveSegment = function (seg, decoded) {
+  if (decoded === null) {
+    return true
+  }
+  var lower = seg.toLowerCase()
+  var hasDigit = DIGIT_RE.test(decoded)
+  var hasPlus = decoded.indexOf('+') !== -1
+  return (
+    decoded.indexOf('@') !== -1 ||
+    decoded.indexOf('=') !== -1 ||
+    decoded.indexOf('~') !== -1 ||
+    (hasPlus && (hasDigit || seg.length >= 16)) ||
+    (decoded.split('.').length >= 3 && !/\.(?:html?|xhtml)$/i.test(seg)) ||
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(decoded) ||
+    (hasDigit && !Object.prototype.hasOwnProperty.call(ALLOWED_DIGIT_ROUTE_SEGMENTS, lower))
+  )
+}
+
+var sanitizeRoutePath = function (rawPath) {
+  if (typeof rawPath !== 'string' || rawPath.length === 0) {
+    return null
+  }
+  var segments = rawPath.split('/')
+  var redactRest = false
+  for (var i = 0; i < segments.length; i++) {
+    var seg = segments[i]
+    if (!seg) {
+      continue
+    }
+    if (redactRest) {
+      segments[i] = ':id'
+      continue
+    }
+    var decoded = decodeSegment(seg)
+    if (decoded === null) {
+      segments[i] = ':id'
+      continue
+    }
+    if (Object.prototype.hasOwnProperty.call(CREDENTIAL_ROUTE_PREFIXES, decoded.toLowerCase())) {
+      redactRest = true
+      continue
+    }
+    if (isSensitiveSegment(seg, decoded)) {
+      segments[i] = ':id'
+    }
+  }
+  return segments.join('/')
+}
+
+var sanitizeCustomScreenName = function (customName) {
+  return customName
+    .replace(/[^\s/]*(?:@|%40)[^\s/]*/gi, ':id')
+    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, ':id')
+}
+
+var routePartsFromLocation = function (loc) {
+  if (!loc) {
+    return null
+  }
+  var hash = typeof loc.hash === 'string' ? loc.hash : ''
+  var pathname = typeof loc.pathname === 'string' ? loc.pathname : ''
+  var hashPath = null
+  if (hash.indexOf('#!/') === 0) {
+    hashPath = hash.slice(2).split('?')[0].split('#')[0]
+  } else if (hash.indexOf('#/') === 0) {
+    hashPath = hash.slice(1).split('?')[0].split('#')[0]
+  }
+  if (hashPath && hashPath.length > 0) {
+    return { raw: pathname + '#' + hashPath, routePath: hashPath, screenName: sanitizeRoutePath(hashPath) }
+  }
+  if (pathname.length === 0) {
+    return null
+  }
+  return { raw: pathname, routePath: pathname, screenName: sanitizeRoutePath(pathname) }
+}
+
+var reportCurrentRoute = function (force) {
+  if (reportingRoute) {
+    return
+  }
+  reportingRoute = true
+  try {
+    if (!routeMonitorActive || typeof window === 'undefined') {
+      return
+    }
+    var generation = routeMonitorGeneration
+    var parts = routePartsFromLocation(window.location)
+    if (!parts || !parts.screenName) {
+      return
+    }
+    if (autoScreenConfig.routeFilter) {
+      var allow = false
+      try {
+        allow = autoScreenConfig.routeFilter(parts.routePath) !== false
+      } catch (filterErr) {
+        allow = false
+        currentRawRoute = null
+        currentRouteKey = null
+        console.log('Auto-screen routeFilter error')
+      }
+      if (!routeMonitorActive || routeMonitorGeneration !== generation) {
+        return
+      }
+      var afterFilterParts = routePartsFromLocation(window.location)
+      if (!afterFilterParts || afterFilterParts.raw !== parts.raw) {
+        return
+      }
+      if (!allow) {
+        currentRawRoute = null
+        currentRouteKey = null
+        return
+      }
+    }
+    if (!force && parts.raw === currentRawRoute) {
+      return
+    }
+    var screenName = parts.screenName
+    if (autoScreenConfig.nameExtractor) {
+      try {
+        var customName = autoScreenConfig.nameExtractor(parts.routePath, parts.screenName)
+        if (isNonBlankString(customName) && customName.length <= MAX_CUSTOM_SCREEN_NAME_LENGTH) {
+          var redactedCustom = sanitizeCustomScreenName(customName)
+          if (isNonBlankString(redactedCustom) && redactedCustom.length <= MAX_CUSTOM_SCREEN_NAME_LENGTH) {
+            screenName = redactedCustom
+          }
+        }
+      } catch (extractErr) {
+        console.log('Auto-screen nameExtractor error')
+      }
+      if (!routeMonitorActive || routeMonitorGeneration !== generation) {
+        return
+      }
+      var afterExtractParts = routePartsFromLocation(window.location)
+      if (!afterExtractParts || afterExtractParts.raw !== parts.raw) {
+        return
+      }
+    }
+    currentRawRoute = parts.raw
+    currentRouteKey = nextRouteKey()
+    mparticle._reportWrapperRoute(screenName, currentRouteKey)
+  } catch (err) {
+    currentRawRoute = null
+    currentRouteKey = null
+    console.log('Auto-screen route monitor error')
+  } finally {
+    reportingRoute = false
+  }
+}
+
+var NON_ROUTE_HASH_RE = /^#(?!!?\/)/
+
+var fragmentFromHash = function (hash) {
+  if (NON_ROUTE_HASH_RE.test(hash)) {
+    return hash
+  }
+  var idx = hash.indexOf('#', 2)
+  return idx !== -1 ? hash.slice(idx) : ''
+}
+
+var wrapHistoryMethod = function (origFn, generation, forceWhenUrlProvided) {
+  return function () {
+    var beforeHash = ''
+    if (forceWhenUrlProvided && routeMonitorActive && routeMonitorGeneration === generation) {
+      try {
+        beforeHash = (typeof window !== 'undefined' && window.location && typeof window.location.hash === 'string')
+          ? window.location.hash
+          : ''
+      } catch (err) {
+        beforeHash = null
+      }
+    }
+    var result = origFn.apply(this, arguments)
+    if (routeMonitorActive && routeMonitorGeneration === generation) {
+      var hasUrl = arguments.length >= 3 && arguments[2] !== null && arguments[2] !== undefined && arguments[2] !== ''
+      var shouldForce = false
+      if (forceWhenUrlProvided && hasUrl && beforeHash !== null) {
+        try {
+          var afterHash = (typeof window !== 'undefined' && window.location && typeof window.location.hash === 'string')
+            ? window.location.hash
+            : ''
+          shouldForce = fragmentFromHash(beforeHash) === fragmentFromHash(afterHash)
+        } catch (err) {
+          shouldForce = false
+        }
+      }
+      reportCurrentRoute(shouldForce)
+    }
+    return result
+  }
+}
+
+var startRouteMonitor = function () {
+  if (typeof window === 'undefined' || !autoScreenConfig.enabled) {
+    return
+  }
+  if (routeMonitorActive) {
+    reportCurrentRoute(true)
+    return
+  }
+  routeMonitorActive = true
+  var generation = ++routeMonitorGeneration
+  var historyObj = window.history
+  if (historyObj && typeof historyObj.pushState === 'function') {
+    try {
+      savedPushState = historyObj.pushState
+      installedPushState = wrapHistoryMethod(savedPushState, generation, true)
+      historyObj.pushState = installedPushState
+    } catch (err) {
+      console.log(err)
+      savedPushState = null
+      installedPushState = null
+    }
+  }
+  if (historyObj && typeof historyObj.replaceState === 'function') {
+    try {
+      savedReplaceState = historyObj.replaceState
+      installedReplaceState = wrapHistoryMethod(savedReplaceState, generation, false)
+      historyObj.replaceState = installedReplaceState
+    } catch (err) {
+      console.log(err)
+      savedReplaceState = null
+      installedReplaceState = null
+    }
+  }
+  onPopState = function () {
+    if (routeMonitorActive && routeMonitorGeneration === generation) {
+      reportCurrentRoute(false)
+    }
+  }
+  onHashChange = function () {
+    if (routeMonitorActive && routeMonitorGeneration === generation) {
+      reportCurrentRoute(false)
+    }
+  }
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('popstate', onPopState)
+    window.addEventListener('hashchange', onHashChange)
+  }
+  reportCurrentRoute(true)
+}
+
+var stopRouteMonitor = function () {
+  var wasActive = routeMonitorActive
+  routeMonitorActive = false
+  routeMonitorGeneration++
+  currentRouteKey = null
+  currentRawRoute = null
+  if (!wasActive || typeof window === 'undefined') {
+    return
+  }
+  var historyObj = window.history
+  if (historyObj) {
+    if (installedPushState && historyObj.pushState === installedPushState) {
+      try {
+        historyObj.pushState = savedPushState
+      } catch (err) {
+        console.log(err)
+      }
+    }
+    if (installedReplaceState && historyObj.replaceState === installedReplaceState) {
+      try {
+        historyObj.replaceState = savedReplaceState
+      } catch (err) {
+        console.log(err)
+      }
+    }
+  }
+  if (typeof window.removeEventListener === 'function') {
+    if (onPopState) {
+      window.removeEventListener('popstate', onPopState)
+    }
+    if (onHashChange) {
+      window.removeEventListener('hashchange', onHashChange)
+    }
+  }
+  installedPushState = null
+  installedReplaceState = null
+  savedPushState = null
+  savedReplaceState = null
+  onPopState = null
+  onHashChange = null
+}
+
+var initAutoScreenObserver = function () {
+  if (routeMonitorBound) {
+    return
+  }
+  routeMonitorBound = true
+  cordova.exec(function (enabled) {
+    nativeAutoScreenEnabled = enabled === true
+    if (nativeAutoScreenEnabled) {
+      startRouteMonitor()
+    } else {
+      stopRouteMonitor()
+    }
+  }, function (error) {
+    routeMonitorBound = false
+    nativeAutoScreenEnabled = false
+    console.log(error)
+  }, 'MParticle', 'observeAutoScreenEnabled', [])
+}
+
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+  document.addEventListener('deviceready', initAutoScreenObserver, false)
 }
 
 module.exports = mparticle

@@ -190,6 +190,64 @@ mparticle.logCommerceEvent(event)
 mparticle.logScreenEvent('Test screen', { 'Test key': 'Test value' })
 ```
 
+### Automatic Screen Tracking
+
+Automatic tracking starts with no extra code once the mParticle workspace's iOS or Android input has **Automatically Log Screen Views** enabled (**Setup → Inputs → Platforms → Advanced Settings**).
+
+**Requirements:**
+
+- Android: `com.mparticle:android-core` `6.3.0+`
+- iOS: `mparticle-apple-sdk` `9.11.0` up to, not including, `10.0.0` via Swift Package Manager. On CocoaPods (such as `9.7.6`), automatic tracking does nothing.
+
+When enabled, the plugin monitors WebView navigation by wrapping `history.pushState` and `history.replaceState` and listening for `popstate` and `hashchange` events. When the flag is off or disabled via `configureAutoScreenTracking`, `history.pushState` and `history.replaceState` are left unpatched (and any outer wrappers installed by other libraries are preserved when tearing down).
+
+**What counts as a route:** `#/` and `#!/` hash routes and History-API paths are tracked as routes. Plain in-page anchors (such as `#intro`) and OAuth fragments (such as `#access_token=...`) are not treated as routes, and adding, changing, or removing one does not force a new visit on `history.pushState` when the route is unchanged; replacing a hash route with a plain fragment falls back to the pathname. Adding, changing, or removing a secondary anchor on an existing hash route (such as `#/checkout#step2`) does not force a new visit. Calling `history.pushState` with a URL for the same route (including a query-only change in either pathname or hash-route mode) emits a fresh route key so repeated visits remain distinct, unless it adds, changes, or removes a plain fragment or secondary anchor; calling `history.pushState` without a URL (or with `null`/`''`) deduplicates against the current route like `replaceState`.
+
+**What's sent:** Query strings are stripped in both pathname and hash-route modes. Default route names redact IDs, UUIDs, emails, three-or-more-part dotted segments (except `.htm`, `.html`, and `.xhtml` filenames), token characters (`=`, `~`, and `+` when paired with a digit or length 16+), segments following credential-prefix words (such as `reset`, `password`, `verify`, `token`, `invite`, `confirm`, and `ticket`, including percent-encoded forms), any segment containing a malformed percent-escape, and any segment containing a digit (including non-ASCII Unicode digits) outside the allow-list `v1`–`v4`, `2fa`, `oauth2`, and `i18n` (matched on the raw segment). Non-redacted default route names are sent percent-encoded as read from `window.location`. Paths like `/step2` or `/covid19` therefore become `/:id` unless renamed via `nameExtractor`.
+
+**Placements:** `mparticle.Rokt.selectPlacements` automatically carries the current page's `screen_view_id` when an active route key exists (filtered routes and cleared manual-screen states omit it).
+
+**Manual logging:** A manual `logScreenEvent` call accepted by the native SDK (on Android, with a non-blank name and plain attributes object; on iOS, with a non-empty name) turns automatic tracking off for that app version (native latch).
+
+**Configuration:** Use `mparticle.configureAutoScreenTracking` to opt out, filter routes, or supply custom screen names. Call it at startup before `deviceready` work; changing `nameExtractor` or `routeFilter` later clears the cached route so the current page is re-reported on the next navigation or `selectPlacements` call.
+
+To disable automatic tracking completely:
+
+```js
+mparticle.configureAutoScreenTracking({ enabled: false })
+```
+
+To filter routes or supply custom screen names:
+
+```js
+mparticle.configureAutoScreenTracking({
+    enabled: true,
+    routeFilter: function (routePath) {
+        return routePath.indexOf('/internal') !== 0
+    },
+    nameExtractor: function (routePath, defaultScreenName) {
+        if (routePath.indexOf('/users/') === 0) {
+            return '/users/:name'
+        }
+        if (routePath === '/step2') {
+            return '/step2'
+        }
+        return defaultScreenName
+    }
+})
+```
+
+- `enabled` (boolean, default `true`): set to `false` to stop monitoring immediately and block restarts until explicitly set back to `true`. Setting `true` does not patch `history` unless the workspace flag is also enabled.
+- `routeFilter(routePath)`: receives the normalized, query-stripped route path (unmasked). Return `false` to skip reporting that route (this clears the active route key so subsequent placements do not inherit the previous route, and allows re-reporting if the filter later returns `true` for the same path). If `routeFilter` throws, it fails closed: the error is caught with a fixed diagnostic log, the route is skipped, and the active route key is cleared.
+- `nameExtractor(routePath, defaultScreenName)`: receives the normalized, query-stripped route path (unmasked) and the default masked screen name. Return a non-blank string up to 256 characters to override the screen name. Custom names are sent as returned, with only an email (`@` / `%40`) and UUID safety net — do not return raw or reformatted route paths, tokens, or credential tails from `nameExtractor`. Errors, blank/non-string return values, or custom names longer than 256 characters fall back to `defaultScreenName`.
+
+**Troubleshooting:** If no automatic screen views are logged, check these four causes:
+
+- **Automatically Log Screen Views** is off in the workspace (native config is cached on device, so reinstall after enabling).
+- A manual `logScreenEvent` call has latched automatic tracking off for this app version.
+- The iOS app is using CocoaPods instead of Swift Package Manager.
+- `configureAutoScreenTracking({ enabled: false })` was called.
+
 ## User
 **Setting** user attributes and tags:
 
@@ -375,7 +433,7 @@ The following event types are **iOS only** (not yet emitted by the Android Rokt 
 
 ### Shoppable Ads
 
-Shoppable Ads enable post-purchase upsell offers with instant checkout (Apple Pay, AfterPay/Clearpay, PayPal via Stripe). `selectShoppableAds` and `purchaseFinalized` are supported on **both iOS and Android** when using `@mparticle/cordova-rokt-kit` with native SDK 6.2.0 / 9.x (from 9.9.0).
+Shoppable Ads enable post-purchase upsell offers with instant checkout (Apple Pay, AfterPay/Clearpay, PayPal via Stripe). `selectShoppableAds` and `purchaseFinalized` are supported on **both iOS and Android** when using `@mparticle/cordova-rokt-kit` with native SDK 6.2.0+ / 9.x (from 9.9.0; this plugin pins Android 6.3.0 and Apple SDK 9.11.0 up to 10.0.0).
 
 Payment extension registration for Apple Pay / AfterPay / PayPal remains **iOS-only** via `@mparticle/cordova-rokt-payment-extension`. Register the extension natively on Android if your integration requires it.
 

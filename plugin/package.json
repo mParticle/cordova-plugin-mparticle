@@ -24,7 +24,8 @@
   },
   "main": "www/mparticle.js",
   "scripts": {
-    "test": "npm run-script eslint",
+    "test": "npm run-script eslint && npm run-script test:route-monitor",
+    "test:route-monitor": "node tests/route-monitor.test.js",
     "eslint": "node node_modules/eslint/bin/eslint www && node node_modules/eslint/bin/eslint src && node node_modules/eslint/bin/eslint tests",
     "fix": "./node_modules/standard/bin/cmd.js --fix",
     "prepublishOnly": "cp ../README.md README.md"

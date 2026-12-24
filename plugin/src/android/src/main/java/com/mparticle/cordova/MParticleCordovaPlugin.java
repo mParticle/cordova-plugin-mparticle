@@ -46,6 +46,11 @@ public class MParticleCordovaPlugin extends CordovaPlugin {
     private RoktPluginDelegate roktDelegate;
     private boolean roktDelegateInitialized;
 
+    private final Object autoScreenObserverLock = new Object();
+    private CallbackContext autoScreenObserverCallback;
+    private MParticle autoScreenObserverInstance;
+    private MParticle.AutoScreenEnabledListener autoScreenObserverListener;
+
     @Override
     protected void pluginInitialize() {
         MParticle instance = MParticle.getInstance();
@@ -55,6 +60,10 @@ public class MParticleCordovaPlugin extends CordovaPlugin {
     }
 
     public boolean execute(String action, final JSONArray args, final CallbackContext callbackContext) throws JSONException {
+        if (!action.equals("observeAutoScreenEnabled")) {
+            rebindAutoScreenListenerIfNeeded();
+        }
+
         if (action.equals("logEvent")) {
             logEvent(args);
         } else if (action.equals("logMPEvent")) {
@@ -67,6 +76,9 @@ public class MParticleCordovaPlugin extends CordovaPlugin {
             logScreenEvent(args);
         } else if (action.equals("reportWrapperRoute")) {
             reportWrapperRoute(args, callbackContext);
+            return true;
+        } else if (action.equals("observeAutoScreenEnabled")) {
+            observeAutoScreenEnabled(callbackContext);
             return true;
         } else if (action.equals("setUserAttribute")) {
             setUserAttribute(args);
@@ -169,7 +181,20 @@ public class MParticleCordovaPlugin extends CordovaPlugin {
     }
 
     @Override
+    public void onResume(boolean multitasking) {
+        super.onResume(multitasking);
+        rebindAutoScreenListenerIfNeeded();
+    }
+
+    @Override
+    public void onReset() {
+        releaseAutoScreenObserver();
+        super.onReset();
+    }
+
+    @Override
     public void onDestroy() {
+        releaseAutoScreenObserver();
         if (roktDelegate != null) {
             roktDelegate.onDestroy();
             roktDelegate = null;
@@ -221,7 +246,7 @@ public class MParticleCordovaPlugin extends CordovaPlugin {
         final Object rawScreenName = args.length() > 0 ? args.opt(0) : null;
         final Object rawRouteKey = args.length() > 1 ? args.opt(1) : null;
         final String screenName = rawScreenName instanceof String ? (String) rawScreenName : null;
-        final String routeKey = rawRouteKey instanceof String ? (String) rawRouteKey : null;
+        final String routeKey = RoktKitAvailability.nonBlankRouteKey(rawRouteKey);
         final JSONObject attributesMap = args.length() > 2 && !args.isNull(2) ? args.optJSONObject(2) : null;
         final Map<String, String> attributes = attributesMap != null ? ConvertStringMap(attributesMap) : null;
         final Activity hostActivity = getHostActivity();
@@ -241,6 +266,120 @@ public class MParticleCordovaPlugin extends CordovaPlugin {
             }
         }
         callbackContext.sendPluginResult(new PluginResult(PluginResult.Status.OK));
+    }
+
+    public void observeAutoScreenEnabled(final CallbackContext callbackContext) {
+        synchronized (autoScreenObserverLock) {
+            releaseAutoScreenObserverLocked();
+            autoScreenObserverCallback = callbackContext;
+            try {
+                bindAutoScreenListenerLocked(MParticle.getInstance(), true);
+            } catch (RuntimeException e) {
+                autoScreenObserverCallback = null;
+                Logger.warning(e, "Failed to register AutoScreenEnabledListener");
+                callbackContext.error(e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
+            }
+        }
+    }
+
+    void rebindAutoScreenListenerIfNeeded() {
+        synchronized (autoScreenObserverLock) {
+            if (autoScreenObserverCallback == null) {
+                return;
+            }
+            try {
+                bindAutoScreenListenerLocked(MParticle.getInstance(), false);
+            } catch (RuntimeException e) {
+                Logger.warning(e, "Failed to re-register AutoScreenEnabledListener");
+            }
+        }
+    }
+
+    private void releaseAutoScreenObserver() {
+        synchronized (autoScreenObserverLock) {
+            releaseAutoScreenObserverLocked();
+        }
+    }
+
+    private void releaseAutoScreenObserverLocked() {
+        detachAutoScreenListenerLocked();
+        CallbackContext callback = autoScreenObserverCallback;
+        autoScreenObserverCallback = null;
+        if (callback != null) {
+            PluginResult release = new PluginResult(PluginResult.Status.NO_RESULT);
+            release.setKeepCallback(false);
+            callback.sendPluginResult(release);
+        }
+    }
+
+    private void detachAutoScreenListenerLocked() {
+        MParticle oldInstance = autoScreenObserverInstance;
+        MParticle.AutoScreenEnabledListener oldListener = autoScreenObserverListener;
+        autoScreenObserverInstance = null;
+        autoScreenObserverListener = null;
+        if (oldInstance != null && oldListener != null) {
+            try {
+                MParticle.Internal oldInternal = oldInstance.Internal();
+                if (oldInternal != null) {
+                    oldInternal.removeAutoScreenEnabledListener(oldListener);
+                }
+            } catch (RuntimeException e) {
+                Logger.warning(e, "Failed to remove AutoScreenEnabledListener");
+            }
+        }
+    }
+
+    private void bindAutoScreenListenerLocked(final MParticle currentInstance, boolean forceSend) {
+        final MParticle.Internal currentInternal = currentInstance != null ? currentInstance.Internal() : null;
+        final MParticle targetInstance = currentInternal != null ? currentInstance : null;
+
+        if (targetInstance == autoScreenObserverInstance && (targetInstance != null || !forceSend)) {
+            if (forceSend) {
+                sendCurrentAutoScreenStateLocked(targetInstance, autoScreenObserverCallback);
+            }
+            return;
+        }
+
+        detachAutoScreenListenerLocked();
+
+        if (targetInstance == null) {
+            sendAutoScreenStateLocked(false, autoScreenObserverCallback);
+            return;
+        }
+
+        final MParticle.AutoScreenEnabledListener listener = new MParticle.AutoScreenEnabledListener() {
+            @Override
+            public void onAutoScreenEnabledChanged(boolean enabled) {
+                synchronized (autoScreenObserverLock) {
+                    if (autoScreenObserverListener != this || autoScreenObserverCallback == null) {
+                        return;
+                    }
+                    sendCurrentAutoScreenStateLocked(targetInstance, autoScreenObserverCallback);
+                }
+            }
+        };
+
+        autoScreenObserverInstance = targetInstance;
+        autoScreenObserverListener = listener;
+        try {
+            currentInternal.addAutoScreenEnabledListener(listener);
+            sendCurrentAutoScreenStateLocked(targetInstance, autoScreenObserverCallback);
+        } catch (RuntimeException e) {
+            detachAutoScreenListenerLocked();
+            throw e;
+        }
+    }
+
+    private void sendCurrentAutoScreenStateLocked(MParticle instance, CallbackContext callback) {
+        MParticle.Internal internal = instance != null ? instance.Internal() : null;
+        boolean active = internal != null && internal.isAutoScreenTrackingActive();
+        sendAutoScreenStateLocked(active, callback);
+    }
+
+    private void sendAutoScreenStateLocked(boolean active, CallbackContext callback) {
+        PluginResult result = new PluginResult(PluginResult.Status.OK, active);
+        result.setKeepCallback(true);
+        callback.sendPluginResult(result);
     }
 
     public void setUserAttribute(final JSONArray args) throws JSONException {

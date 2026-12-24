@@ -48,12 +48,12 @@ final class RoktBridge implements RoktPluginDelegate {
         final JSONObject attributesMap = args.getJSONObject(1);
         final JSONObject configMap = args.isNull(2) ? null : args.getJSONObject(2);
         final Object rawRouteKey = args.length() > 3 ? args.opt(3) : null;
-        final String routeKey = rawRouteKey instanceof String ? (String) rawRouteKey : null;
+        final String routeKey = RoktKitAvailability.nonBlankRouteKey(rawRouteKey);
 
         final Map<String, String> attributes = convertStringMap(attributesMap);
         final RoktConfig roktConfig = buildRoktConfig(configMap);
 
-        if (routeKey != null && routeKey.length() > 0) {
+        if (routeKey != null) {
             final com.mparticle.kits.Rokt rokt = rokt();
             final Activity hostActivity = cordova != null ? cordova.getActivity() : null;
             RoktKitAvailability.dispatchKeyedSelectPlacements(

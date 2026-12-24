@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Automatic WebView screen tracking (auto-screen enabled observer, history/hash route monitor, and `mparticle.configureAutoScreenTracking({ enabled, nameExtractor, routeFilter })`). **Release note:** release the route-reporting bridge and this automatic route monitor together — do not cut a release containing only the bridge without the route monitor.
+
 ## [5.0.3] - 2026-12-16
 
 ### Changed

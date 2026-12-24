@@ -442,6 +442,223 @@ public class MParticleCordovaTests {
         Mockito.verify(callbackContext).success();
     }
 
+    @Test
+    public void testKeyedSelectPlacementsCatchesRuntimeExceptionAndReportsError() {
+        Activity hostActivity = Mockito.mock(Activity.class);
+        CallbackContext callbackContext = Mockito.mock(CallbackContext.class);
+        Runnable fallbackCall = Mockito.mock(Runnable.class);
+
+        RoktKitAvailability.dispatchKeyedSelectPlacements(
+                hostActivity,
+                callbackContext,
+                () -> {
+                    throw new IllegalStateException("kit boom");
+                },
+                fallbackCall
+        );
+
+        ArgumentCaptor<Runnable> runnableCaptor = ArgumentCaptor.forClass(Runnable.class);
+        Mockito.verify(hostActivity).runOnUiThread(runnableCaptor.capture());
+        runnableCaptor.getValue().run();
+
+        Mockito.verify(fallbackCall, Mockito.never()).run();
+        Mockito.verify(callbackContext).error("kit boom");
+        Mockito.verify(callbackContext, Mockito.never()).success();
+    }
+
+    @Test
+    public void testNonBlankRouteKeyRejectsWhitespaceAndNonStrings() {
+        assertNull(RoktKitAvailability.nonBlankRouteKey(null));
+        assertNull(RoktKitAvailability.nonBlankRouteKey(123));
+        assertNull(RoktKitAvailability.nonBlankRouteKey(""));
+        assertNull(RoktKitAvailability.nonBlankRouteKey("   "));
+        assertNull(RoktKitAvailability.nonBlankRouteKey("\t\n\r"));
+        assertNull(RoktKitAvailability.nonBlankRouteKey("\u0085"));
+        assertNull(RoktKitAvailability.nonBlankRouteKey("\u00A0"));
+        assertNull(RoktKitAvailability.nonBlankRouteKey("\uFEFF"));
+        assertEquals("route-1", RoktKitAvailability.nonBlankRouteKey("route-1"));
+        assertEquals(" route-1 ", RoktKitAvailability.nonBlankRouteKey(" route-1 "));
+    }
+
+    @Test
+    public void testReportWrapperRouteNormalizesWhitespaceRouteKeyToNull() throws Exception {
+        MParticle.Internal internal = Mockito.mock(MParticle.Internal.class);
+        Mockito.when(MParticle.getInstance().Internal()).thenReturn(internal);
+
+        Activity hostActivity = Mockito.mock(Activity.class);
+        MParticleCordovaPlugin plugin = new MParticleCordovaPlugin() {
+            @Override
+            Activity getHostActivity() {
+                return hostActivity;
+            }
+        };
+
+        JSONArray args = new JSONArray();
+        args.put("/home");
+        args.put("  \t\u0085\u00A0 ");
+
+        CallbackContext callbackContext = Mockito.mock(CallbackContext.class);
+        assertTrue(plugin.execute("reportWrapperRoute", args, callbackContext));
+
+        ArgumentCaptor<Runnable> runnableCaptor = ArgumentCaptor.forClass(Runnable.class);
+        Mockito.verify(hostActivity).runOnUiThread(runnableCaptor.capture());
+        runnableCaptor.getValue().run();
+
+        Mockito.verify(internal).reportWrapperRoute("/home", null, null, hostActivity);
+    }
+
+    @Test
+    public void testObserveAutoScreenEnabledSendsCurrentStateAndReadsLiveStateOnChange() throws Exception {
+        MParticle.Internal internal = Mockito.mock(MParticle.Internal.class);
+        Mockito.when(MParticle.getInstance().Internal()).thenReturn(internal);
+        Mockito.when(internal.isAutoScreenTrackingActive()).thenReturn(true);
+
+        CallbackContext callbackContext = Mockito.mock(CallbackContext.class);
+        MParticleCordovaPlugin plugin = new MParticleCordovaPlugin();
+        assertTrue(plugin.execute("observeAutoScreenEnabled", new JSONArray(), callbackContext));
+
+        ArgumentCaptor<MParticle.AutoScreenEnabledListener> listenerCaptor =
+                ArgumentCaptor.forClass(MParticle.AutoScreenEnabledListener.class);
+        Mockito.verify(internal).addAutoScreenEnabledListener(listenerCaptor.capture());
+
+        ArgumentCaptor<PluginResult> resultCaptor = ArgumentCaptor.forClass(PluginResult.class);
+        Mockito.verify(callbackContext).sendPluginResult(resultCaptor.capture());
+        assertEquals(PluginResult.Status.OK.ordinal(), resultCaptor.getValue().getStatus());
+        assertTrue(resultCaptor.getValue().getKeepCallback());
+        assertEquals("true", resultCaptor.getValue().getMessage());
+
+        // Callback parameter says true, but live state is now false; listener must send live state.
+        Mockito.when(internal.isAutoScreenTrackingActive()).thenReturn(false);
+        listenerCaptor.getValue().onAutoScreenEnabledChanged(true);
+
+        resultCaptor = ArgumentCaptor.forClass(PluginResult.class);
+        Mockito.verify(callbackContext, Mockito.times(2)).sendPluginResult(resultCaptor.capture());
+        assertEquals("false", resultCaptor.getAllValues().get(1).getMessage());
+        assertTrue(resultCaptor.getAllValues().get(1).getKeepCallback());
+    }
+
+    @Test
+    public void testObserveAutoScreenEnabledReplaceResetAndDestroyReleaseCallback() throws Exception {
+        MParticle.Internal internal = Mockito.mock(MParticle.Internal.class);
+        Mockito.when(MParticle.getInstance().Internal()).thenReturn(internal);
+        Mockito.when(internal.isAutoScreenTrackingActive()).thenReturn(true);
+
+        MParticleCordovaPlugin plugin = new MParticleCordovaPlugin();
+        CallbackContext cb1 = Mockito.mock(CallbackContext.class);
+        CallbackContext cb2 = Mockito.mock(CallbackContext.class);
+
+        assertTrue(plugin.execute("observeAutoScreenEnabled", new JSONArray(), cb1));
+        ArgumentCaptor<MParticle.AutoScreenEnabledListener> listenerCaptor =
+                ArgumentCaptor.forClass(MParticle.AutoScreenEnabledListener.class);
+        Mockito.verify(internal).addAutoScreenEnabledListener(listenerCaptor.capture());
+        MParticle.AutoScreenEnabledListener listener1 = listenerCaptor.getValue();
+
+        // Replace cb1 with cb2.
+        assertTrue(plugin.execute("observeAutoScreenEnabled", new JSONArray(), cb2));
+        Mockito.verify(internal).removeAutoScreenEnabledListener(listener1);
+        ArgumentCaptor<PluginResult> cb1Results = ArgumentCaptor.forClass(PluginResult.class);
+        Mockito.verify(cb1, Mockito.times(2)).sendPluginResult(cb1Results.capture());
+        assertEquals(PluginResult.Status.NO_RESULT.ordinal(), cb1Results.getAllValues().get(1).getStatus());
+        assertFalse(cb1Results.getAllValues().get(1).getKeepCallback());
+
+        // onReset releases active callback.
+        plugin.onReset();
+        ArgumentCaptor<PluginResult> cb2Results = ArgumentCaptor.forClass(PluginResult.class);
+        Mockito.verify(cb2, Mockito.times(2)).sendPluginResult(cb2Results.capture());
+        assertEquals(PluginResult.Status.NO_RESULT.ordinal(), cb2Results.getAllValues().get(1).getStatus());
+        assertFalse(cb2Results.getAllValues().get(1).getKeepCallback());
+
+        // onDestroy releases active callback.
+        CallbackContext cb3 = Mockito.mock(CallbackContext.class);
+        assertTrue(plugin.execute("observeAutoScreenEnabled", new JSONArray(), cb3));
+        plugin.onDestroy();
+        ArgumentCaptor<PluginResult> cb3Results = ArgumentCaptor.forClass(PluginResult.class);
+        Mockito.verify(cb3, Mockito.times(2)).sendPluginResult(cb3Results.capture());
+        assertEquals(PluginResult.Status.NO_RESULT.ordinal(), cb3Results.getAllValues().get(1).getStatus());
+        assertFalse(cb3Results.getAllValues().get(1).getKeepCallback());
+    }
+
+    @Test
+    public void testAutoScreenObserverReregistersFreshListenerAcrossResetAndSwitchWorkspace() throws Exception {
+        MParticle instanceA = MParticle.getInstance();
+        MParticle.Internal internalA = Mockito.mock(MParticle.Internal.class);
+        Mockito.when(instanceA.Internal()).thenReturn(internalA);
+        Mockito.when(internalA.isAutoScreenTrackingActive()).thenReturn(true);
+
+        MParticleCordovaPlugin plugin = new MParticleCordovaPlugin();
+        CallbackContext callbackContext = Mockito.mock(CallbackContext.class);
+        assertTrue(plugin.execute("observeAutoScreenEnabled", new JSONArray(), callbackContext));
+
+        ArgumentCaptor<MParticle.AutoScreenEnabledListener> captorA =
+                ArgumentCaptor.forClass(MParticle.AutoScreenEnabledListener.class);
+        Mockito.verify(internalA).addAutoScreenEnabledListener(captorA.capture());
+        MParticle.AutoScreenEnabledListener listenerA = captorA.getValue();
+
+        // Simulate switchWorkspace to instanceB.
+        MParticle instanceB = Mockito.mock(MParticle.class);
+        MParticle.Internal internalB = Mockito.mock(MParticle.Internal.class);
+        Mockito.when(instanceB.Internal()).thenReturn(internalB);
+        Mockito.when(internalB.isAutoScreenTrackingActive()).thenReturn(false);
+        MParticle.setInstance(instanceB);
+
+        plugin.onResume(false);
+
+        Mockito.verify(internalA).removeAutoScreenEnabledListener(listenerA);
+        ArgumentCaptor<MParticle.AutoScreenEnabledListener> captorB =
+                ArgumentCaptor.forClass(MParticle.AutoScreenEnabledListener.class);
+        Mockito.verify(internalB).addAutoScreenEnabledListener(captorB.capture());
+        MParticle.AutoScreenEnabledListener listenerB = captorB.getValue();
+        assertNotSame(listenerA, listenerB);
+
+        // Stale listener from instanceA is ignored.
+        listenerA.onAutoScreenEnabledChanged(true);
+        Mockito.verify(callbackContext, Mockito.times(2)).sendPluginResult(Mockito.any(PluginResult.class));
+
+        // Simulate reset to null (emits false once, no spam on repeat).
+        MParticle.setInstance(null);
+        plugin.rebindAutoScreenListenerIfNeeded();
+        plugin.rebindAutoScreenListenerIfNeeded();
+        Mockito.verify(internalB).removeAutoScreenEnabledListener(listenerB);
+        Mockito.verify(callbackContext, Mockito.times(3)).sendPluginResult(Mockito.any(PluginResult.class));
+
+        // Restart with instanceC registers a fresh listener and emits true.
+        MParticle instanceC = Mockito.mock(MParticle.class);
+        MParticle.Internal internalC = Mockito.mock(MParticle.Internal.class);
+        Mockito.when(instanceC.Internal()).thenReturn(internalC);
+        Mockito.when(internalC.isAutoScreenTrackingActive()).thenReturn(true);
+        MParticle.setInstance(instanceC);
+
+        plugin.rebindAutoScreenListenerIfNeeded();
+        ArgumentCaptor<MParticle.AutoScreenEnabledListener> captorC =
+                ArgumentCaptor.forClass(MParticle.AutoScreenEnabledListener.class);
+        Mockito.verify(internalC).addAutoScreenEnabledListener(captorC.capture());
+        assertNotSame(listenerB, captorC.getValue());
+
+        ArgumentCaptor<PluginResult> results = ArgumentCaptor.forClass(PluginResult.class);
+        Mockito.verify(callbackContext, Mockito.times(4)).sendPluginResult(results.capture());
+        assertEquals("true", results.getAllValues().get(0).getMessage());
+        assertEquals("false", results.getAllValues().get(1).getMessage());
+        assertEquals("false", results.getAllValues().get(2).getMessage());
+        assertEquals("true", results.getAllValues().get(3).getMessage());
+    }
+
+    @Test
+    public void testObserveAutoScreenEnabledDetachesListenerWhenInitialReadFails() throws Exception {
+        MParticle.Internal internal = Mockito.mock(MParticle.Internal.class);
+        Mockito.when(MParticle.getInstance().Internal()).thenReturn(internal);
+        Mockito.when(internal.isAutoScreenTrackingActive()).thenThrow(new IllegalStateException("read failed"));
+
+        MParticleCordovaPlugin plugin = new MParticleCordovaPlugin();
+        CallbackContext callbackContext = Mockito.mock(CallbackContext.class);
+        assertTrue(plugin.execute("observeAutoScreenEnabled", new JSONArray(), callbackContext));
+
+        ArgumentCaptor<MParticle.AutoScreenEnabledListener> captor =
+                ArgumentCaptor.forClass(MParticle.AutoScreenEnabledListener.class);
+        Mockito.verify(internal).addAutoScreenEnabledListener(captor.capture());
+        Mockito.verify(internal).removeAutoScreenEnabledListener(captor.getValue());
+        Mockito.verify(callbackContext).error("read failed");
+    }
+
 //    @Test
 //    public void testSetUserAttribute() throws Exception {
 //        String key = "Test key";
