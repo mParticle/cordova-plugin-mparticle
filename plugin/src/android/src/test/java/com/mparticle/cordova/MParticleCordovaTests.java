@@ -659,6 +659,216 @@ public class MParticleCordovaTests {
         Mockito.verify(callbackContext).error("read failed");
     }
 
+    @Test
+    public void testAutoScreenObserverRebindFailureSendsFalseDeduplicatesAndRetries() throws Exception {
+        MParticle instanceA = MParticle.getInstance();
+        MParticle.Internal internalA = Mockito.mock(MParticle.Internal.class);
+        Mockito.when(instanceA.Internal()).thenReturn(internalA);
+        Mockito.when(internalA.isAutoScreenTrackingActive()).thenReturn(true);
+
+        final List<Integer> scheduledGenerations = new ArrayList<Integer>();
+        final List<Long> scheduledDelays = new ArrayList<Long>();
+        MParticleCordovaPlugin plugin = new MParticleCordovaPlugin() {
+            @Override
+            void scheduleAutoScreenRebindRetryLocked(int generation, long delayMs) {
+                scheduledGenerations.add(generation);
+                scheduledDelays.add(delayMs);
+            }
+        };
+        CallbackContext callbackContext = Mockito.mock(CallbackContext.class);
+        assertTrue(plugin.execute("observeAutoScreenEnabled", new JSONArray(), callbackContext));
+
+        ArgumentCaptor<MParticle.AutoScreenEnabledListener> captorA =
+                ArgumentCaptor.forClass(MParticle.AutoScreenEnabledListener.class);
+        Mockito.verify(internalA).addAutoScreenEnabledListener(captorA.capture());
+
+        MParticle instanceB = Mockito.mock(MParticle.class);
+        MParticle.Internal internalB = Mockito.mock(MParticle.Internal.class);
+        Mockito.when(instanceB.Internal()).thenReturn(internalB);
+        Mockito.doThrow(new IllegalStateException("rebind failed"))
+                .when(internalB).addAutoScreenEnabledListener(Mockito.any(MParticle.AutoScreenEnabledListener.class));
+        MParticle.setInstance(instanceB);
+
+        plugin.rebindAutoScreenListenerIfNeeded();
+        // Repeated bridge call while still failing must not spam duplicate false notifications.
+        plugin.rebindAutoScreenListenerIfNeeded();
+
+        Mockito.verify(internalA).removeAutoScreenEnabledListener(captorA.getValue());
+        ArgumentCaptor<PluginResult> results = ArgumentCaptor.forClass(PluginResult.class);
+        Mockito.verify(callbackContext, Mockito.times(2)).sendPluginResult(results.capture());
+        assertEquals(PluginResult.Status.OK.ordinal(), results.getAllValues().get(1).getStatus());
+        assertEquals("false", results.getAllValues().get(1).getMessage());
+        assertTrue(results.getAllValues().get(1).getKeepCallback());
+        assertEquals(1, scheduledGenerations.size());
+        assertEquals(Long.valueOf(1000L), scheduledDelays.get(0));
+
+        // Scheduled retry fires while still failing, backing off to 2000ms without duplicating false.
+        plugin.runScheduledAutoScreenRebind(scheduledGenerations.get(0));
+        Mockito.verify(callbackContext, Mockito.times(2)).sendPluginResult(Mockito.any(PluginResult.class));
+        assertEquals(2, scheduledGenerations.size());
+        assertEquals(Long.valueOf(2000L), scheduledDelays.get(1));
+
+        // Recovering SDK instance emits true when scheduled retry runs.
+        MParticle instanceC = Mockito.mock(MParticle.class);
+        MParticle.Internal internalC = Mockito.mock(MParticle.Internal.class);
+        Mockito.when(instanceC.Internal()).thenReturn(internalC);
+        Mockito.when(internalC.isAutoScreenTrackingActive()).thenReturn(true);
+        MParticle.setInstance(instanceC);
+
+        plugin.runScheduledAutoScreenRebind(scheduledGenerations.get(1));
+
+        Mockito.verify(internalC).addAutoScreenEnabledListener(Mockito.any(MParticle.AutoScreenEnabledListener.class));
+        results = ArgumentCaptor.forClass(PluginResult.class);
+        Mockito.verify(callbackContext, Mockito.times(3)).sendPluginResult(results.capture());
+        assertEquals(PluginResult.Status.OK.ordinal(), results.getAllValues().get(2).getStatus());
+        assertEquals("true", results.getAllValues().get(2).getMessage());
+        assertTrue(results.getAllValues().get(2).getKeepCallback());
+    }
+
+    @Test
+    public void testAutoScreenObserverRebindInternalThrowsKeepsListenerAndResyncsOnRecovery() throws Exception {
+        MParticle instanceA = MParticle.getInstance();
+        MParticle.Internal internalA = Mockito.mock(MParticle.Internal.class);
+        Mockito.when(instanceA.Internal()).thenReturn(internalA);
+        Mockito.when(internalA.isAutoScreenTrackingActive()).thenReturn(true);
+
+        final List<Integer> scheduledGenerations = new ArrayList<Integer>();
+        MParticleCordovaPlugin plugin = new MParticleCordovaPlugin() {
+            @Override
+            void scheduleAutoScreenRebindRetryLocked(int generation, long delayMs) {
+                scheduledGenerations.add(generation);
+            }
+        };
+        CallbackContext callbackContext = Mockito.mock(CallbackContext.class);
+        assertTrue(plugin.execute("observeAutoScreenEnabled", new JSONArray(), callbackContext));
+
+        Mockito.when(instanceA.Internal()).thenThrow(new IllegalStateException("internal failed"));
+        plugin.rebindAutoScreenListenerIfNeeded();
+
+        ArgumentCaptor<PluginResult> results = ArgumentCaptor.forClass(PluginResult.class);
+        Mockito.verify(callbackContext, Mockito.times(2)).sendPluginResult(results.capture());
+        assertEquals(PluginResult.Status.OK.ordinal(), results.getAllValues().get(1).getStatus());
+        assertEquals("false", results.getAllValues().get(1).getMessage());
+        assertTrue(results.getAllValues().get(1).getKeepCallback());
+        assertEquals(1, scheduledGenerations.size());
+
+        // Recovery reuses the existing listener instead of registering a duplicate.
+        Mockito.doReturn(internalA).when(instanceA).Internal();
+        plugin.runScheduledAutoScreenRebind(scheduledGenerations.get(0));
+
+        Mockito.verify(internalA, Mockito.times(1))
+                .addAutoScreenEnabledListener(Mockito.any(MParticle.AutoScreenEnabledListener.class));
+        results = ArgumentCaptor.forClass(PluginResult.class);
+        Mockito.verify(callbackContext, Mockito.times(3)).sendPluginResult(results.capture());
+        assertEquals(PluginResult.Status.OK.ordinal(), results.getAllValues().get(2).getStatus());
+        assertEquals("true", results.getAllValues().get(2).getMessage());
+        assertTrue(results.getAllValues().get(2).getKeepCallback());
+    }
+
+    @Test
+    public void testAutoScreenObserverRebindSendFailureRetriesAndSendsFalseWhenSdkNull() throws Exception {
+        MParticle instanceA = MParticle.getInstance();
+        MParticle.Internal internalA = Mockito.mock(MParticle.Internal.class);
+        Mockito.when(instanceA.Internal()).thenReturn(internalA);
+        Mockito.when(internalA.isAutoScreenTrackingActive()).thenReturn(true);
+
+        final List<Integer> scheduledGenerations = new ArrayList<Integer>();
+        MParticleCordovaPlugin plugin = new MParticleCordovaPlugin() {
+            @Override
+            void scheduleAutoScreenRebindRetryLocked(int generation, long delayMs) {
+                scheduledGenerations.add(generation);
+            }
+        };
+        CallbackContext callbackContext = Mockito.mock(CallbackContext.class);
+        assertTrue(plugin.execute("observeAutoScreenEnabled", new JSONArray(), callbackContext));
+
+        ArgumentCaptor<MParticle.AutoScreenEnabledListener> captorA =
+                ArgumentCaptor.forClass(MParticle.AutoScreenEnabledListener.class);
+        Mockito.verify(internalA).addAutoScreenEnabledListener(captorA.capture());
+
+        Mockito.doThrow(new IllegalStateException("callback broken"))
+                .when(callbackContext).sendPluginResult(Mockito.any(PluginResult.class));
+        MParticle instanceB = Mockito.mock(MParticle.class);
+        MParticle.Internal internalB = Mockito.mock(MParticle.Internal.class);
+        Mockito.when(instanceB.Internal()).thenReturn(internalB);
+        Mockito.doThrow(new IllegalStateException("rebind failed"))
+                .when(internalB).addAutoScreenEnabledListener(Mockito.any(MParticle.AutoScreenEnabledListener.class));
+        MParticle.setInstance(instanceB);
+
+        plugin.rebindAutoScreenListenerIfNeeded();
+
+        Mockito.verify(internalA).removeAutoScreenEnabledListener(captorA.getValue());
+        assertEquals(1, scheduledGenerations.size());
+
+        // Callback recovers while SDK is now null: false must still be delivered on retry,
+        // and a retry stays scheduled until a live SDK instance returns.
+        Mockito.doNothing().when(callbackContext).sendPluginResult(Mockito.any(PluginResult.class));
+        MParticle.setInstance(null);
+        plugin.runScheduledAutoScreenRebind(scheduledGenerations.get(0));
+
+        ArgumentCaptor<PluginResult> results = ArgumentCaptor.forClass(PluginResult.class);
+        Mockito.verify(callbackContext, Mockito.times(3)).sendPluginResult(results.capture());
+        assertEquals(PluginResult.Status.OK.ordinal(), results.getAllValues().get(2).getStatus());
+        assertEquals("false", results.getAllValues().get(2).getMessage());
+        assertTrue(results.getAllValues().get(2).getKeepCallback());
+        assertEquals(2, scheduledGenerations.size());
+
+        // After reset while that retry is still pending, its generation must be ignored
+        // even after a replacement observer is registered on a healthy SDK instance.
+        int pendingGen = scheduledGenerations.get(1);
+        plugin.onReset();
+        Mockito.verify(callbackContext, Mockito.times(4)).sendPluginResult(Mockito.any(PluginResult.class));
+
+        MParticle instanceC = Mockito.mock(MParticle.class);
+        MParticle.Internal internalC = Mockito.mock(MParticle.Internal.class);
+        Mockito.when(instanceC.Internal()).thenReturn(internalC);
+        Mockito.when(internalC.isAutoScreenTrackingActive()).thenReturn(true);
+        MParticle.setInstance(instanceC);
+        CallbackContext replacementCallback = Mockito.mock(CallbackContext.class);
+        assertTrue(plugin.execute("observeAutoScreenEnabled", new JSONArray(), replacementCallback));
+
+        plugin.runScheduledAutoScreenRebind(pendingGen);
+        Mockito.verify(replacementCallback, Mockito.times(1)).sendPluginResult(Mockito.any(PluginResult.class));
+        Mockito.verify(callbackContext, Mockito.times(4)).sendPluginResult(Mockito.any(PluginResult.class));
+    }
+
+    @Test
+    public void testAutoScreenObserverRetainedListenerClearsFailureFlagsAndCancelsRetry() throws Exception {
+        MParticle instanceA = MParticle.getInstance();
+        MParticle.Internal internalA = Mockito.mock(MParticle.Internal.class);
+        Mockito.when(instanceA.Internal()).thenReturn(internalA);
+        Mockito.when(internalA.isAutoScreenTrackingActive()).thenReturn(true);
+
+        final List<Integer> scheduledGenerations = new ArrayList<Integer>();
+        MParticleCordovaPlugin plugin = new MParticleCordovaPlugin() {
+            @Override
+            void scheduleAutoScreenRebindRetryLocked(int generation, long delayMs) {
+                scheduledGenerations.add(generation);
+            }
+        };
+        CallbackContext callbackContext = Mockito.mock(CallbackContext.class);
+        assertTrue(plugin.execute("observeAutoScreenEnabled", new JSONArray(), callbackContext));
+
+        ArgumentCaptor<MParticle.AutoScreenEnabledListener> captor =
+                ArgumentCaptor.forClass(MParticle.AutoScreenEnabledListener.class);
+        Mockito.verify(internalA).addAutoScreenEnabledListener(captor.capture());
+
+        // Transient Internal() failure sends false and queues a retry.
+        Mockito.when(instanceA.Internal()).thenThrow(new IllegalStateException("internal failed"));
+        plugin.rebindAutoScreenListenerIfNeeded();
+        assertEquals(1, scheduledGenerations.size());
+        Mockito.verify(callbackContext, Mockito.times(2)).sendPluginResult(Mockito.any(PluginResult.class));
+
+        // SDK recovers and retained listener emits live true before the queued retry fires.
+        Mockito.doReturn(internalA).when(instanceA).Internal();
+        captor.getValue().onAutoScreenEnabledChanged(true);
+        Mockito.verify(callbackContext, Mockito.times(3)).sendPluginResult(Mockito.any(PluginResult.class));
+
+        // The invalidated retry generation must not re-send true.
+        plugin.runScheduledAutoScreenRebind(scheduledGenerations.get(0));
+        Mockito.verify(callbackContext, Mockito.times(3)).sendPluginResult(Mockito.any(PluginResult.class));
+    }
+
 //    @Test
 //    public void testSetUserAttribute() throws Exception {
 //        String key = "Test key";

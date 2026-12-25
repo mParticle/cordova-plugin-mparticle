@@ -1137,6 +1137,7 @@ var initAutoScreenObserver = function () {
   }, function (error) {
     routeMonitorBound = false
     nativeAutoScreenEnabled = false
+    stopRouteMonitor()
     console.log(error)
   }, 'MParticle', 'observeAutoScreenEnabled', [])
 }

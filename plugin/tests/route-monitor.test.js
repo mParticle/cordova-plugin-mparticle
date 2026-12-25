@@ -9,6 +9,7 @@ function createHarness (initialUrl, platformId) {
   var docListeners = {}
   var winListeners = {}
   var observerSuccess = null
+  var observerError = null
 
   var loc = parseLocation(initialUrl)
 
@@ -77,6 +78,7 @@ function createHarness (initialUrl, platformId) {
       calls.push({ service: service, action: action, args: args })
       if (action === 'observeAutoScreenEnabled') {
         observerSuccess = success
+        observerError = error
       }
     }
   }
@@ -117,6 +119,10 @@ function createHarness (initialUrl, platformId) {
     emitEnabled: function (val) {
       assert(observerSuccess, 'observeAutoScreenEnabled callback not registered')
       observerSuccess(val)
+    },
+    emitObserverError: function (err) {
+      assert(observerError, 'observeAutoScreenEnabled error callback not registered')
+      observerError(err)
     },
     filterCalls: function (action) {
       return calls.filter(function (c) { return c.action === action })
@@ -794,9 +800,88 @@ function run () {
   }
   assert.notStrictEqual(encodedRoutes[2].args[0], encodedRoutes[3].args[0])
 
+  // 32. Native observer error stops active monitoring, clears routeKey, and allows clean re-bind
+  var hErr = createHarness('https://localhost/home')
+  hErr.fireDeviceReady()
+  hErr.emitEnabled(true)
+  assert.notStrictEqual(hErr.history.pushState, hErr.origPushState)
+  assert.notStrictEqual(hErr.history.replaceState, hErr.origReplaceState)
+  assert.strictEqual(hErr.listenerCount('popstate'), 1)
+  assert.strictEqual(hErr.listenerCount('hashchange'), 1)
+  var errKey1 = hErr.filterCalls('reportWrapperRoute')[0].args[1]
+  hErr.mparticle.Rokt.selectPlacements('P30', {}, {})
+  assert.strictEqual(hErr.filterCalls('selectPlacements')[0].args[3], errKey1)
+
+  hErr.emitObserverError('observer failed')
+  assert.strictEqual(hErr.history.pushState, hErr.origPushState)
+  assert.strictEqual(hErr.history.replaceState, hErr.origReplaceState)
+  assert.strictEqual(hErr.listenerCount('popstate'), 0)
+  assert.strictEqual(hErr.listenerCount('hashchange'), 0)
+  hErr.mparticle.Rokt.selectPlacements('P31', {}, {})
+  assert.strictEqual(hErr.filterCalls('selectPlacements')[1].args.length, 3)
+
+  var errRoutesAfterFail = hErr.filterCalls('reportWrapperRoute').length
+  hErr.history.pushState(null, '', '/after-error')
+  hErr.window.emit('popstate')
+  hErr.window.emit('hashchange')
+  hErr.mparticle.configureAutoScreenTracking({ enabled: true })
+  assert.strictEqual(hErr.history.pushState, hErr.origPushState)
+  assert.strictEqual(hErr.listenerCount('popstate'), 0)
+  assert.strictEqual(hErr.filterCalls('reportWrapperRoute').length, errRoutesAfterFail)
+
+  // Re-bind via deviceready and re-enable cleanly emits a fresh key
+  hErr.fireDeviceReady()
+  assert.strictEqual(hErr.filterCalls('observeAutoScreenEnabled').length, 2)
+  hErr.emitEnabled(true)
+  assert.notStrictEqual(hErr.history.pushState, hErr.origPushState)
+  assert.notStrictEqual(hErr.history.replaceState, hErr.origReplaceState)
+  assert.strictEqual(hErr.listenerCount('popstate'), 1)
+  assert.strictEqual(hErr.listenerCount('hashchange'), 1)
+  var errRoutesAfterReenable = hErr.filterCalls('reportWrapperRoute')
+  assert.strictEqual(errRoutesAfterReenable.length, errRoutesAfterFail + 1)
+  assert.strictEqual(errRoutesAfterReenable[errRoutesAfterReenable.length - 1].args[0], '/after-error')
+  var errKey2 = errRoutesAfterReenable[errRoutesAfterReenable.length - 1].args[1]
+  assert.notStrictEqual(errKey2, errKey1)
+  hErr.mparticle.Rokt.selectPlacements('P32', {}, {})
+  assert.strictEqual(hErr.filterCalls('selectPlacements')[2].args[3], errKey2)
+
+  // 33. Stale outer wrapper retained before observer error stays inert after re-enable
+  var hErrOuter = createHarness('https://localhost/start')
+  hErrOuter.fireDeviceReady()
+  hErrOuter.emitEnabled(true)
+  var errPatchedPush = hErrOuter.history.pushState
+  var errOuterCalls = 0
+  var errOuterPush = function () {
+    errOuterCalls++
+    return errPatchedPush.apply(this, arguments)
+  }
+  hErrOuter.history.pushState = errOuterPush
+  hErrOuter.emitObserverError('observer failed')
+  assert.strictEqual(hErrOuter.history.pushState, errOuterPush)
+  assert.strictEqual(hErrOuter.listenerCount('popstate'), 0)
+  assert.strictEqual(hErrOuter.listenerCount('hashchange'), 0)
+  hErrOuter.mparticle.Rokt.selectPlacements('P33', {}, {})
+  assert.strictEqual(hErrOuter.filterCalls('selectPlacements')[0].args.length, 3)
+  var errOuterRoutesBefore = hErrOuter.filterCalls('reportWrapperRoute').length
+  hErrOuter.history.pushState(null, '', '/after-error-outer')
+  assert.strictEqual(errOuterCalls, 1)
+  assert.strictEqual(hErrOuter.filterCalls('reportWrapperRoute').length, errOuterRoutesBefore)
+  hErrOuter.fireDeviceReady()
+  hErrOuter.emitEnabled(true)
+  var errOuterRoutesBeforeNav = hErrOuter.filterCalls('reportWrapperRoute').length
+  assert.strictEqual(errOuterRoutesBeforeNav, errOuterRoutesBefore + 1)
+  hErrOuter.history.pushState(null, '', '/current-after-reenable')
+  var errOuterRoutesReenabled = hErrOuter.filterCalls('reportWrapperRoute')
+  assert.strictEqual(errOuterRoutesReenabled.length, errOuterRoutesBeforeNav + 1)
+  assert.strictEqual(errOuterRoutesReenabled[errOuterRoutesReenabled.length - 1].args[0], '/current-after-reenable')
+  var errOuterCountAfterCurrent = errOuterRoutesReenabled.length
+  errOuterPush.call(hErrOuter.history, null, '', '/stale-after-error')
+  assert.strictEqual(errOuterCalls, 3)
+  assert.strictEqual(hErrOuter.filterCalls('reportWrapperRoute').length, errOuterCountAfterCurrent)
+
   delete global.window
   delete global.document
-  console.log('PASS: 31 Cordova route monitor test groups')
+  console.log('PASS: 33 Cordova route monitor test groups')
 }
 
 run()

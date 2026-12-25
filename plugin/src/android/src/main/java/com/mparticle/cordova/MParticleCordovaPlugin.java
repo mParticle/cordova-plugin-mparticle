@@ -33,6 +33,11 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.TimeUnit;
 
 import static android.R.attr.type;
 
@@ -46,10 +51,20 @@ public class MParticleCordovaPlugin extends CordovaPlugin {
     private RoktPluginDelegate roktDelegate;
     private boolean roktDelegateInitialized;
 
+    private static final long AUTO_SCREEN_REBIND_INITIAL_DELAY_MS = 1000L;
+    private static final long AUTO_SCREEN_REBIND_MAX_DELAY_MS = 30000L;
+
     private final Object autoScreenObserverLock = new Object();
     private CallbackContext autoScreenObserverCallback;
     private MParticle autoScreenObserverInstance;
     private MParticle.AutoScreenEnabledListener autoScreenObserverListener;
+    private boolean autoScreenObserverNeedsResync;
+    private boolean autoScreenObserverFailureNotified;
+    private long autoScreenRebindBackoffMs;
+    private int autoScreenRebindGeneration;
+    private boolean autoScreenRebindRetryPending;
+    private ScheduledExecutorService autoScreenRebindExecutor;
+    private ScheduledFuture<?> autoScreenRebindRetryFuture;
 
     @Override
     protected void pluginInitialize() {
@@ -194,7 +209,11 @@ public class MParticleCordovaPlugin extends CordovaPlugin {
 
     @Override
     public void onDestroy() {
-        releaseAutoScreenObserver();
+        try {
+            releaseAutoScreenObserver();
+        } finally {
+            shutdownAutoScreenRebindExecutor();
+        }
         if (roktDelegate != null) {
             roktDelegate.onDestroy();
             roktDelegate = null;
@@ -284,14 +303,111 @@ public class MParticleCordovaPlugin extends CordovaPlugin {
 
     void rebindAutoScreenListenerIfNeeded() {
         synchronized (autoScreenObserverLock) {
-            if (autoScreenObserverCallback == null) {
+            rebindAutoScreenListenerLocked();
+        }
+    }
+
+    void runScheduledAutoScreenRebind(int generation) {
+        synchronized (autoScreenObserverLock) {
+            if (generation != autoScreenRebindGeneration) {
                 return;
             }
-            try {
-                bindAutoScreenListenerLocked(MParticle.getInstance(), false);
-            } catch (RuntimeException e) {
-                Logger.warning(e, "Failed to re-register AutoScreenEnabledListener");
+            autoScreenRebindRetryPending = false;
+            autoScreenRebindRetryFuture = null;
+            rebindAutoScreenListenerLocked();
+        }
+    }
+
+    private void rebindAutoScreenListenerLocked() {
+        if (autoScreenObserverCallback == null) {
+            return;
+        }
+        try {
+            boolean boundLiveInstance = bindAutoScreenListenerLocked(MParticle.getInstance(), false);
+            if (boundLiveInstance) {
+                autoScreenObserverNeedsResync = false;
+                autoScreenObserverFailureNotified = false;
+                cancelAutoScreenRebindRetryLocked();
+            } else {
+                autoScreenObserverFailureNotified = true;
+                if (autoScreenObserverNeedsResync) {
+                    scheduleNextAutoScreenRebindRetryLocked();
+                }
             }
+        } catch (RuntimeException e) {
+            Logger.warning(e, "Failed to re-register AutoScreenEnabledListener");
+            autoScreenObserverNeedsResync = true;
+            if (!autoScreenObserverFailureNotified) {
+                try {
+                    sendAutoScreenStateLocked(false, autoScreenObserverCallback);
+                    autoScreenObserverFailureNotified = true;
+                } catch (RuntimeException sendError) {
+                    Logger.warning(sendError, "Failed to send disabled AutoScreenEnabledListener state");
+                }
+            }
+            scheduleNextAutoScreenRebindRetryLocked();
+        }
+    }
+
+    private void scheduleNextAutoScreenRebindRetryLocked() {
+        if (autoScreenObserverCallback == null || autoScreenRebindRetryPending) {
+            return;
+        }
+        long delayMs = autoScreenRebindBackoffMs == 0L
+                ? AUTO_SCREEN_REBIND_INITIAL_DELAY_MS
+                : Math.min(autoScreenRebindBackoffMs * 2L, AUTO_SCREEN_REBIND_MAX_DELAY_MS);
+        autoScreenRebindBackoffMs = delayMs;
+        autoScreenRebindRetryPending = true;
+        try {
+            scheduleAutoScreenRebindRetryLocked(autoScreenRebindGeneration, delayMs);
+        } catch (RuntimeException e) {
+            autoScreenRebindRetryPending = false;
+            Logger.warning(e, "Failed to schedule AutoScreenEnabledListener rebind retry");
+        }
+    }
+
+    void scheduleAutoScreenRebindRetryLocked(final int generation, long delayMs) {
+        ScheduledExecutorService executor = getAutoScreenRebindExecutorLocked();
+        autoScreenRebindRetryFuture = executor.schedule(new Runnable() {
+            @Override
+            public void run() {
+                runScheduledAutoScreenRebind(generation);
+            }
+        }, delayMs, TimeUnit.MILLISECONDS);
+    }
+
+    private void cancelAutoScreenRebindRetryLocked() {
+        autoScreenRebindGeneration++;
+        autoScreenRebindBackoffMs = 0L;
+        autoScreenRebindRetryPending = false;
+        if (autoScreenRebindRetryFuture != null) {
+            autoScreenRebindRetryFuture.cancel(false);
+            autoScreenRebindRetryFuture = null;
+        }
+    }
+
+    private ScheduledExecutorService getAutoScreenRebindExecutorLocked() {
+        if (autoScreenRebindExecutor == null || autoScreenRebindExecutor.isShutdown()) {
+            autoScreenRebindExecutor = Executors.newSingleThreadScheduledExecutor(new ThreadFactory() {
+                @Override
+                public Thread newThread(Runnable runnable) {
+                    Thread thread = new Thread(runnable, "mparticle-autoscreen-rebind");
+                    thread.setDaemon(true);
+                    return thread;
+                }
+            });
+        }
+        return autoScreenRebindExecutor;
+    }
+
+    private void shutdownAutoScreenRebindExecutor() {
+        ScheduledExecutorService executor;
+        synchronized (autoScreenObserverLock) {
+            executor = autoScreenRebindExecutor;
+            autoScreenRebindExecutor = null;
+        }
+        if (executor != null) {
+            executor.shutdownNow();
         }
     }
 
@@ -302,6 +418,9 @@ public class MParticleCordovaPlugin extends CordovaPlugin {
     }
 
     private void releaseAutoScreenObserverLocked() {
+        cancelAutoScreenRebindRetryLocked();
+        autoScreenObserverNeedsResync = false;
+        autoScreenObserverFailureNotified = false;
         detachAutoScreenListenerLocked();
         CallbackContext callback = autoScreenObserverCallback;
         autoScreenObserverCallback = null;
@@ -329,22 +448,28 @@ public class MParticleCordovaPlugin extends CordovaPlugin {
         }
     }
 
-    private void bindAutoScreenListenerLocked(final MParticle currentInstance, boolean forceSend) {
+    private boolean bindAutoScreenListenerLocked(final MParticle currentInstance, boolean forceSend) {
         final MParticle.Internal currentInternal = currentInstance != null ? currentInstance.Internal() : null;
         final MParticle targetInstance = currentInternal != null ? currentInstance : null;
 
         if (targetInstance == autoScreenObserverInstance && (targetInstance != null || !forceSend)) {
-            if (forceSend) {
-                sendCurrentAutoScreenStateLocked(targetInstance, autoScreenObserverCallback);
+            if (forceSend || autoScreenObserverNeedsResync) {
+                if (targetInstance != null) {
+                    sendCurrentAutoScreenStateLocked(targetInstance, autoScreenObserverCallback);
+                } else if (!autoScreenObserverFailureNotified) {
+                    sendAutoScreenStateLocked(false, autoScreenObserverCallback);
+                }
             }
-            return;
+            return targetInstance != null;
         }
 
         detachAutoScreenListenerLocked();
 
         if (targetInstance == null) {
-            sendAutoScreenStateLocked(false, autoScreenObserverCallback);
-            return;
+            if (forceSend || !autoScreenObserverFailureNotified) {
+                sendAutoScreenStateLocked(false, autoScreenObserverCallback);
+            }
+            return false;
         }
 
         final MParticle.AutoScreenEnabledListener listener = new MParticle.AutoScreenEnabledListener() {
@@ -355,6 +480,9 @@ public class MParticleCordovaPlugin extends CordovaPlugin {
                         return;
                     }
                     sendCurrentAutoScreenStateLocked(targetInstance, autoScreenObserverCallback);
+                    autoScreenObserverNeedsResync = false;
+                    autoScreenObserverFailureNotified = false;
+                    cancelAutoScreenRebindRetryLocked();
                 }
             }
         };
@@ -364,6 +492,7 @@ public class MParticleCordovaPlugin extends CordovaPlugin {
         try {
             currentInternal.addAutoScreenEnabledListener(listener);
             sendCurrentAutoScreenStateLocked(targetInstance, autoScreenObserverCallback);
+            return true;
         } catch (RuntimeException e) {
             detachAutoScreenListenerLocked();
             throw e;
@@ -377,6 +506,9 @@ public class MParticleCordovaPlugin extends CordovaPlugin {
     }
 
     private void sendAutoScreenStateLocked(boolean active, CallbackContext callback) {
+        if (callback == null) {
+            return;
+        }
         PluginResult result = new PluginResult(PluginResult.Status.OK, active);
         result.setKeepCallback(true);
         callback.sendPluginResult(result);
