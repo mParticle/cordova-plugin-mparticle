@@ -25,6 +25,8 @@
     </platform>
     <!-- The iOS code and its dependencies are a Swift package: see Package.swift. -->
     <platform name="ios" package="swift">
+        <hook type="after_plugin_install" src="scripts/ios-spm-hook.js" />
+        <hook type="before_plugin_uninstall" src="scripts/ios-spm-hook.js" />
         <config-file target="config.xml" parent="/*">
             <feature name="MParticle">
                 <param name="ios-package" value="CDVMParticle"/>

@@ -58,9 +58,17 @@ cordova-ios 8 links only the Swift packages that plugins declare, so a kit pod y
 2. Rename the target in `Package.swift`, and the stub file in `src/ios` to match. Target names must be unique across all of the app's packages, so a copy that keeps `MParticleCordovaRoktKit` fails to resolve next to the Rokt kit.
 3. Change the package URL and product to the kit's. The [mParticle Apple SDK README](https://github.com/mParticle/mparticle-apple-sdk#readme) lists each kit's Swift package. Choose a kit version that supports mParticle Apple SDK 9, or Swift Package Manager cannot resolve the packages.
 
+### Xcode 27.3 and Swift 6.4+
+
+Swift 6.4+ rejects `/` in SwiftPM product names, so scoped plugin IDs like `@mparticle/cordova-sdk` fail if emitted verbatim. The three plugins keep their existing `plugin.xml` IDs and npm package names, and each ships a Cordova hook (`scripts/ios-spm-hook.js`) that renames the SwiftPM library and product names in the generated `platforms/ios/` manifests on install (removing `@` and replacing `/` with `-`) and restores them before uninstall so Cordova can remove its entries.
+
+Passing `--nohooks` to Cordova (or installing with standalone `plugman`) skips this hook, so Xcode 27.3 / Swift 6.4+ builds will fail. Removing a plugin with `--nohooks` after installing it with hooks leaves the sanitized entries in `platforms/ios/packages/cordova-ios-plugins/Package.swift`.
+
 ### Capacitor
 
 Capacitor reads a Cordova plugin's `Package.swift` from Capacitor 8.3.2, in apps that use Swift Package Manager. Capacitor apps that use CocoaPods get no iOS code from 5.0 and should stay on 4.x. We have not tested 5.0 with Capacitor.
+
+Capacitor ignores Cordova hooks and emits the scoped npm package name verbatim as the SwiftPM product name, so Capacitor 8.3.2+ SwiftPM apps remain affected on Xcode 27.3 / Swift 6.4+ until Capacitor sanitizes plugin names in its generated `Package.swift`.
 
 ### Staying on CocoaPods
 

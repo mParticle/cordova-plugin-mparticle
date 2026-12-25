@@ -12,5 +12,8 @@
         <framework src="com.mparticle:android-rokt-kit:6.3.0"/>
     </platform>
     <!-- The iOS dependency is a Swift package: see Package.swift. -->
-    <platform name="ios" package="swift" />
+    <platform name="ios" package="swift">
+        <hook type="after_plugin_install" src="scripts/ios-spm-hook.js" />
+        <hook type="before_plugin_uninstall" src="scripts/ios-spm-hook.js" />
+    </platform>
 </plugin>

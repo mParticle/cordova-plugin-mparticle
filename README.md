@@ -30,6 +30,8 @@ cordova plugin add @mparticle/cordova-sdk
 
 The plugin and the mParticle SDK are Swift packages. This needs cordova-ios 8 or later, and no CocoaPods: cordova-ios adds the plugin and the mParticle Swift package to the Xcode project for you. Projects on cordova-ios 7 or earlier need version 4.x of the plugins: see [MIGRATING.md](MIGRATING.md#staying-on-cocoapods).
 
+On Xcode 27.3 / Swift 6.4+, SwiftPM rejects `/` in product names. Each plugin includes a Cordova hook (`scripts/ios-spm-hook.js`) that keeps the scoped npm and `plugin.xml` IDs intact while renaming the SwiftPM library and product names in the generated `platforms/ios/` manifests on install (`mparticle-cordova-sdk`, `mparticle-cordova-rokt-kit`, `mparticle-cordova-rokt-payment-extension`) and restoring them before uninstall. Do not pass `--nohooks` when adding or removing the plugins; `cordova plugin add --link` is not covered by the hook, and Capacitor 8.3.2+ ignores Cordova hooks and remains affected on Xcode 27.3 / Swift 6.4+. See [MIGRATING.md](MIGRATING.md#xcode-273-and-swift-64).
+
 **Set the deployment target** to iOS 15 or later in `config.xml`, before you add the iOS platform:
 
 ```xml
