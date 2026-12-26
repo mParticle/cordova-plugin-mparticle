@@ -150,6 +150,9 @@ val options = MParticleOptions.builder(this)
 
 > **Warning:** It's generally not a good idea to log events in your `Application.onCreate()`. Android may instantiate your `Application` class for a lot of reasons, in the background, while the user isn't even using their device.
 
+### R8 / ProGuard
+
+This plugin ships its own R8 keep rule for `com.mparticle.cordova.MParticleCordovaPlugin`, so no extra app configuration is needed for minified Android release builds.
 
 # Usage
 

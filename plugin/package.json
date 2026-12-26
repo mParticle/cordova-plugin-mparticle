@@ -24,9 +24,10 @@
   },
   "main": "www/mparticle.js",
   "scripts": {
-    "test": "npm run-script eslint && npm run-script test:route-monitor && npm run-script test:ios-spm-hook",
+    "test": "npm run-script eslint && npm run-script test:route-monitor && npm run-script test:ios-spm-hook && npm run-script test:android-proguard",
     "test:route-monitor": "node tests/route-monitor.test.js",
     "test:ios-spm-hook": "node tests/ios-spm-hook.test.js",
+    "test:android-proguard": "node tests/android-proguard.test.js",
     "eslint": "node node_modules/eslint/bin/eslint www && node node_modules/eslint/bin/eslint src && node node_modules/eslint/bin/eslint tests && node node_modules/eslint/bin/eslint scripts",
     "fix": "./node_modules/standard/bin/cmd.js --fix",
     "prepublishOnly": "cp ../README.md README.md"
