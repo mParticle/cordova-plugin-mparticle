@@ -39,6 +39,7 @@ var savedPushState = null
 var savedReplaceState = null
 var onPopState = null
 var onHashChange = null
+var onPageShow = null
 
 var exec = function (action, args) {
   cordova.exec(function (winParam) {},
@@ -1073,9 +1074,15 @@ var startRouteMonitor = function () {
       reportCurrentRoute(false)
     }
   }
+  onPageShow = function (event) {
+    if (event && event.persisted === true && routeMonitorActive && routeMonitorGeneration === generation) {
+      reportCurrentRoute(true)
+    }
+  }
   if (typeof window.addEventListener === 'function') {
     window.addEventListener('popstate', onPopState)
     window.addEventListener('hashchange', onHashChange)
+    window.addEventListener('pageshow', onPageShow)
   }
   reportCurrentRoute(true)
 }
@@ -1113,6 +1120,9 @@ var stopRouteMonitor = function () {
     if (onHashChange) {
       window.removeEventListener('hashchange', onHashChange)
     }
+    if (onPageShow) {
+      window.removeEventListener('pageshow', onPageShow)
+    }
   }
   installedPushState = null
   installedReplaceState = null
@@ -1120,6 +1130,7 @@ var stopRouteMonitor = function () {
   savedReplaceState = null
   onPopState = null
   onHashChange = null
+  onPageShow = null
 }
 
 var initAutoScreenObserver = function () {

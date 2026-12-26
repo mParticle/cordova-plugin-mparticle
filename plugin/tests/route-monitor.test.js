@@ -56,9 +56,9 @@ function createHarness (initialUrl, platformId) {
         return item !== fn
       })
     },
-    emit: function (type) {
+    emit: function (type, event) {
       var list = (winListeners[type] || []).slice()
-      list.forEach(function (fn) { fn() })
+      list.forEach(function (fn) { fn(event) })
     }
   }
 
@@ -129,6 +129,9 @@ function createHarness (initialUrl, platformId) {
     },
     listenerCount: function (type) {
       return (winListeners[type] || []).length
+    },
+    getListeners: function (type) {
+      return (winListeners[type] || []).slice()
     }
   }
 }
@@ -879,9 +882,59 @@ function run () {
   assert.strictEqual(errOuterCalls, 3)
   assert.strictEqual(hErrOuter.filterCalls('reportWrapperRoute').length, errOuterCountAfterCurrent)
 
+  // 34. Persisted pageshow (iOS bfcache restore) emits a fresh routeKey and cleans up on stop
+  var hBfc = createHarness('https://localhost/home', 'ios')
+  hBfc.fireDeviceReady()
+  hBfc.emitEnabled(true)
+  assert.strictEqual(hBfc.listenerCount('pageshow'), 1)
+  var bfcKey1 = hBfc.filterCalls('reportWrapperRoute')[0].args[1]
+  hBfc.window.emit('pageshow', { persisted: false })
+  hBfc.window.emit('pageshow')
+  hBfc.window.emit('pageshow', null)
+  hBfc.window.emit('pageshow', { persisted: 1 })
+  hBfc.window.emit('pageshow', { persisted: 'true' })
+  assert.strictEqual(hBfc.filterCalls('reportWrapperRoute').length, 1)
+  hBfc.mparticle.Rokt.selectPlacements('P34a', {}, {})
+  assert.strictEqual(hBfc.filterCalls('selectPlacements')[0].args[3], bfcKey1)
+
+  hBfc.window.emit('pageshow', { persisted: true })
+  var bfcRoutes = hBfc.filterCalls('reportWrapperRoute')
+  assert.strictEqual(bfcRoutes.length, 2)
+  assert.strictEqual(bfcRoutes[1].args[0], '/home')
+  var bfcKey2 = bfcRoutes[1].args[1]
+  assert.notStrictEqual(bfcKey2, bfcKey1)
+  hBfc.mparticle.Rokt.selectPlacements('P34b', {}, {})
+  assert.strictEqual(hBfc.filterCalls('selectPlacements')[1].args[3], bfcKey2)
+
+  // Subsequent popstate/hashchange on the restored route deduplicates against it
+  hBfc.window.emit('popstate')
+  hBfc.window.emit('hashchange')
+  assert.strictEqual(hBfc.filterCalls('reportWrapperRoute').length, 2)
+
+  // Re-emitting enabled while active does not register a duplicate pageshow listener
+  hBfc.emitEnabled(true)
+  assert.strictEqual(hBfc.listenerCount('pageshow'), 1)
+
+  // Stopping removes the exact pageshow listener and ignores later persisted events
+  var stalePageShow = hBfc.getListeners('pageshow')[0]
+  hBfc.emitEnabled(false)
+  assert.strictEqual(hBfc.listenerCount('pageshow'), 0)
+  hBfc.emitEnabled(false)
+  assert.strictEqual(hBfc.listenerCount('pageshow'), 0)
+  var bfcRoutesAfterStop = hBfc.filterCalls('reportWrapperRoute').length
+  hBfc.window.emit('pageshow', { persisted: true })
+  assert.strictEqual(hBfc.filterCalls('reportWrapperRoute').length, bfcRoutesAfterStop)
+
+  // Re-enabling registers one listener and keeps any retained stale listener inert
+  hBfc.emitEnabled(true)
+  assert.strictEqual(hBfc.listenerCount('pageshow'), 1)
+  var bfcRoutesAfterReenable = hBfc.filterCalls('reportWrapperRoute').length
+  stalePageShow({ persisted: true })
+  assert.strictEqual(hBfc.filterCalls('reportWrapperRoute').length, bfcRoutesAfterReenable)
+
   delete global.window
   delete global.document
-  console.log('PASS: 33 Cordova route monitor test groups')
+  console.log('PASS: 34 Cordova route monitor test groups')
 }
 
 run()
